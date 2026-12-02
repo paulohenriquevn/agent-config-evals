@@ -6,7 +6,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 
@@ -178,22 +178,21 @@ def test_labels_keep_every_field(tmp_path: Path) -> None:
 # --- reports and exposure ------------------------------------------------------------------------
 
 
-class FixedClock:
-    zones: ClassVar[list[object]] = []
-
-    @classmethod
-    def now(cls, tz: object = None) -> datetime:
-        cls.zones.append(tz)
-        return datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC)
-
-
 def test_reports_are_indented_utf8_and_never_overwritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    zones: list[object] = []
+
+    class FixedClock:
+        @staticmethod
+        def now(tz: object = None) -> datetime:
+            zones.append(tz)
+            return datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC)
+
     monkeypatch.setattr(cli, "datetime", FixedClock)
     data = {"skill": "revisão", "n": 1}
     path = _write_report(tmp_path, "compare", data, report_name="other")
     assert path == tmp_path / "20260102T030405000006Z-compare" / "other.json"
     assert path.read_text(encoding="utf-8") == json.dumps(data, indent=2, ensure_ascii=False)
-    assert FixedClock.zones == [UTC]
+    assert zones == [UTC]
     with pytest.raises(FileExistsError):
         _write_report(tmp_path, "compare", data)
 
