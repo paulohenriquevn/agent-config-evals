@@ -263,7 +263,11 @@ Every run uses your Claude Code login and spends your usage or credit. Bash, Wri
 ```sh
 uv run pytest -m "not live"                    # no network, no claude needed
 SKILL_EVALS_LIVE=1 uv run pytest -m live       # one real run with and without the example skill
+uv run ruff check src tests && uv run ruff format --check src tests
+uv run mypy                                    # strict, settings in pyproject.toml
 ```
+
+CI runs the same checks on every pull request to `develop` and `main`, the tests on Python 3.11 and 3.14, and installs the built wheel in a clean environment. The live tests never run in CI.
 
 ## Limits
 
