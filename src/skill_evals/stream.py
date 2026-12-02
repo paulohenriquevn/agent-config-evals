@@ -20,6 +20,7 @@ class RunRecord:
     output_tokens: int = 0
     duration_ms: int = 0
     model: str = ""
+    permission_denials: list[str] = field(default_factory=list)
     is_error: bool = False
     error: str = ""
 
@@ -64,6 +65,9 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
                 for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
             )
             record.output_tokens = int(usage.get("output_tokens") or 0)
+            record.permission_denials = [
+                str(d.get("tool_name", "")) for d in event.get("permission_denials") or [] if isinstance(d, dict)
+            ]
             record.final_text = str(event.get("result") or last_text)
             if event.get("is_error") or event.get("subtype") != "success":
                 record.is_error = True

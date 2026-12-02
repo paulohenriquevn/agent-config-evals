@@ -185,6 +185,7 @@ class ArmResults:
             "mean_output_tokens": self._mean("output_tokens"),
             "mean_duration_ms": self._mean("duration_ms"),
             "mean_turns": self._mean("num_turns"),
+            "runs_with_permission_denials": sum(bool(r.run.permission_denials) for r in self.results),
             "cases": cases,
             "runs": [
                 {
@@ -196,6 +197,7 @@ class ArmResults:
                     "input_tokens": r.run.input_tokens,
                     "output_tokens": r.run.output_tokens,
                     "duration_ms": r.run.duration_ms,
+                    "permission_denials": r.run.permission_denials,
                     "checks": [{"type": c.check.type, "passed": c.passed, "detail": c.detail} for c in r.checks],
                     "final_text": r.run.final_text,
                 }
@@ -340,10 +342,16 @@ def run_compare(
     seed: int = 0,
     workers: int = 1,
     pair_judge: PairJudge | None = None,
+    baseline_skill: Skill | None = None,
 ) -> CompareReport:
-    arms = [("with_skill", skill)] + ([("without_skill", None)] if baseline else [])
+    """Run every case with the skill and, as the baseline, without it or with `baseline_skill`."""
+    if baseline_skill is not None and baseline_skill.name != skill.name:
+        raise ValueError(f"baseline skill is named {baseline_skill.name!r}, expected {skill.name!r}")
+    arms = [("with_skill", skill)] + ([("without_skill", baseline_skill)] if baseline else [])
     jobs = [
-        lambda case=case, arm_skill=arm_skill: evaluate_case(case, runner(case.prompt, arm_skill), judge)
+        lambda case=case, arm_skill=arm_skill: evaluate_case(
+            case, runner(case.prompt, arm_skill, case.files) if case.files else runner(case.prompt, arm_skill), judge
+        )
         for _, arm_skill in arms
         for case in cases
         for _ in range(n)
