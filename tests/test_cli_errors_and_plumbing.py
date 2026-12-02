@@ -349,3 +349,109 @@ def test_regrade_counts_free_runs_and_test_exposure(work: Path, capsys: pytest.C
     assert regraded["meta"]["test_exposures_before"] == 1
     assert "warning: 1 earlier report(s)" in stderr
     assert path != source and code in (0, 3, 5)
+
+
+# --- the last gaps -------------------------------------------------------------------------------
+
+
+def test_help_describes_the_tool_and_every_regrade_argument() -> None:
+    from .test_cli_parser import subparsers
+
+    assert "measure whether they trigger and whether they help" in " ".join(cli.build_parser().format_help().split())
+    regrade = {a.dest: a.help for a in subparsers()["regrade"]._actions}
+    assert regrade["report"] and regrade["skill"]
+
+
+def test_config_carries_every_claude_option() -> None:
+    args = cli.build_parser().parse_args(
+        ["triggers", "s", "--timeout", "7", "--model", "m", "--max-budget-usd", "0.5", "--claude-bin", "c"]
+    )
+    assert cli._config(args) == cli.RunConfig(claude_bin="c", model="m", timeout_s=7.0, max_budget_usd=0.5)
+
+
+@pytest.mark.parametrize("flag", ["--baseline", "--neighbour"])
+def test_a_directory_without_skill_md_is_an_error_not_a_crash(
+    work: Path, flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = work / "empty"
+    empty.mkdir()
+    assert run(capsys, *fake(work, "compare", str(work / "demo"), flag, str(empty))) == (
+        1,
+        "",
+        f"error: {empty / 'SKILL.md'}: cannot be read: No such file or directory\n",
+    )
+
+
+def test_validate_and_lint_print_each_issue(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from skill_evals.spec import validate
+
+    (work / "demo" / "evals" / "triggers.yaml").write_text("[]\n")
+    _, stdout, _ = run(capsys, "validate", str(work / "demo"))
+    assert stdout.splitlines() == [str(i) for i in validate(work / "demo")]
+    broken = work / "broken"
+    broken.mkdir()
+    (broken / "SKILL.md").write_text("no frontmatter\n")
+    code, stdout, _ = run(capsys, "lint", str(broken), str(work / "helper"), str(work / "demo"), "--overlap", "0")
+    lines = stdout.splitlines()
+    assert code == 1
+    assert lines[0].startswith("error   frontmatter ")
+    assert lines[1].startswith("warning trigger-overlap      helper ~ demo: similarity ")
+    assert lines[2] == "2 skills, descriptions 61 / 15000 chars; 1 error(s), 1 warning(s)"
+
+
+def test_compare_prints_denied_tools_and_pairwise_errors(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (work / "demo" / "evals" / "cases" / "example" / "case.yaml").write_text(
+        'prompt: "denied demo"\nchecks:\n  - contains: "ZEBRA"\npreference: "unreadable criterion"\n'
+    )
+    _, stdout, _ = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))
+    lines = stdout.splitlines()
+    assert lines[1] == "    warning: 1 run(s) had a tool call denied; pass --allow-tools if the skill needs that tool"
+    assert "  preference example: with skill won 0, lost 0, tied 0, 1 error(s)  win rate n/a" in lines
+
+
+def test_regrade_passes_jobs(work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))
+    source, _ = report(work / "runs", "compare")
+    seen = spy(monkeypatch, "run_regrade")
+    run(capsys, *fake(work, "regrade", str(source), str(work / "demo"), "-j", "3"))
+    assert seen[0]["workers"] == 3
+
+
+OPTIMIZE_HELPS = """\
+- prompt: "show me the demo"
+  should_trigger: true
+- prompt: "what is the zebra code?"
+  should_trigger: true
+- prompt: "write a poem"
+  should_trigger: false
+- prompt: "the zebra code for the team"
+  should_trigger: true
+  split: test
+- prompt: "zebra code again"
+  should_trigger: true
+  split: test
+- prompt: "one more zebra code"
+  should_trigger: true
+  split: test
+- prompt: "format this table"
+  should_trigger: false
+  split: test
+"""
+
+
+def test_optimize_that_helps_exits_0_and_counts_test_looks(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    long_proposal = "Use when the user asks for a demo or mentions zebra codes, " + "in any wording " * 8
+    monkeypatch.setenv("FAKE_CLAUDE_PROPOSAL", long_proposal)
+    (work / "demo" / "evals" / "triggers.yaml").write_text(OPTIMIZE_HELPS)
+    argv = fake(work, "optimize", str(work / "demo"), "-n", "1", "--max-cost-usd", "1", "--iterations", "1")
+    code, stdout, stderr = run(capsys, *argv, "--seed", "6")
+    _, data = report(work / "runs", "optimize")
+    lines = stdout.splitlines()
+    assert (code, stderr, data["test"]["verdict"]) == (0, "", "helps")
+    assert lines[2] == f" *[1] dev 3/3  {long_proposal[:90]!r}"
+    assert lines[-3] == f"cost ${data['spent_usd']:.4f}"
+    assert (data["meta"]["seed"], data["meta"]["test_exposures_before"]) == (6, 0)
+    _, _, stderr = run(capsys, *argv)
+    assert stderr.startswith(f"warning: 1 earlier report(s) in {work / 'runs'}")

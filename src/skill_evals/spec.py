@@ -103,7 +103,10 @@ def is_valid_skill_name(name: str) -> bool:
 
 
 def _frontmatter_block(skill_md: Path) -> str:
-    text = skill_md.read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host; CI runs on one)
+    try:
+        text = skill_md.read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host; CI runs on one)
+    except OSError as exc:
+        raise SpecError(f"{skill_md}: cannot be read: {exc.strerror}") from exc
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise SpecError(f"{skill_md}: missing frontmatter (the file must start with '---')")
