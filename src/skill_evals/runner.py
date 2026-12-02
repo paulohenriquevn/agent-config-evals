@@ -32,6 +32,10 @@ class RunConfig:
     timeout_s: float = 300.0
     max_budget_usd: float | None = None
     allow_tools: tuple[str, ...] = ()
+    # Other skills installed next to the one under test, in both arms, so they compete for prompts.
+    neighbours: tuple[Skill, ...] = ()
+    # The judge needs no tools: with read access it inspects its own workspace instead of grading.
+    no_tools: bool = False
     extra_args: tuple[str, ...] = field(default_factory=tuple)
 
     def blocked_tools(self) -> list[str]:
@@ -51,7 +55,9 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
         "--no-session-persistence",
     ]
     blocked = config.blocked_tools()
-    if blocked:
+    if config.no_tools:
+        cmd += ["--tools", ""]
+    elif blocked:
         cmd += ["--disallowed-tools", *blocked]
     if config.model:
         cmd += ["--model", config.model]
@@ -61,13 +67,23 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
     return cmd
 
 
-def prepare_workspace(workdir: Path, skill: Skill | None) -> None:
-    """Install the skill as a project skill in workdir, or leave workdir without one."""
-    if skill is None:
-        return
+def _install(workdir: Path, skill: Skill) -> None:
     target = workdir / ".claude" / "skills" / skill.name
     # The evals directory holds the expected answers; the agent must not be able to read them.
     shutil.copytree(skill.path, target, ignore=shutil.ignore_patterns("evals"))
+
+
+def prepare_workspace(workdir: Path, skill: Skill | None, neighbours: tuple[Skill, ...] = ()) -> None:
+    """Install the skill and its neighbours as project skills in workdir.
+
+    Without a skill, only the neighbours are installed: the baseline is the same environment
+    minus the skill under test.
+    """
+    for neighbour in neighbours:
+        if skill is None or neighbour.name != skill.name:
+            _install(workdir, neighbour)
+    if skill is not None:
+        _install(workdir, skill)
 
 
 class ClaudeRunner:
@@ -79,7 +95,7 @@ class ClaudeRunner:
     def __call__(self, prompt: str, skill: Skill | None) -> RunRecord:
         with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:
             workdir = Path(tmp)
-            prepare_workspace(workdir, skill)
+            prepare_workspace(workdir, skill, self.config.neighbours)
             cmd = build_command(prompt, self.config)
             try:
                 proc = subprocess.run(
@@ -99,3 +115,12 @@ class ClaudeRunner:
                 record.is_error = True
                 record.error = f"exit code {proc.returncode}: {proc.stderr.strip()[:300]}"
             return record
+
+
+def cli_version(claude_bin: str = "claude") -> str:
+    """`claude --version`, or a note saying why it is unknown. Recorded in every report."""
+    try:
+        proc = subprocess.run([claude_bin, "--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"unknown ({exc.__class__.__name__})"
+    return proc.stdout.strip() or f"unknown (exit code {proc.returncode})"

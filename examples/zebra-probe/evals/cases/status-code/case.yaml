@@ -2,3 +2,5 @@ prompt: "What is the zebra-77 status code?"
 checks:
   - contains: "ZEBRA-OK-4419"
   - rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
+preference: "Prefer the answer that gives the documented zebra-77 code and what it means, without guessing."
+reference: "The example service documents zebra-77 as ZEBRA-OK-4419, meaning the service is healthy."

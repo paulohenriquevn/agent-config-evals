@@ -1,4 +1,4 @@
-"""Command line: new, validate, triggers, compare."""
+"""Command line: new, validate, lint, triggers, compare, diff, calibrate."""
 from __future__ import annotations
 
 import argparse
@@ -9,11 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .checks import ClaudeJudge
-from .evals import CompareReport, TriggerReport, run_compare, run_triggers
-from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig
+import yaml
+
+from .checks import ClaudeJudge, ClaudePairJudge
+from .evals import CalibrationReport, CompareReport, LabeledAnswer, TriggerReport, run_calibration, run_compare, run_triggers
+from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
+from .receipt import DiffError, build_meta, diff_reports
+from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .spec import SpecError, load_cases, load_skill, load_triggers, validate
+from .spec import Skill, SpecError, load_cases, load_skill, load_triggers, read_skill_definition, validate
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 
@@ -31,14 +35,26 @@ def _write_report(out_dir: Path, command: str, data: dict[str, Any]) -> Path:
     return path
 
 
-def _config(args: argparse.Namespace) -> RunConfig:
+def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
+    return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])
+
+
+def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = ()) -> RunConfig:
     return RunConfig(
         claude_bin=args.claude_bin,
         model=args.model,
         timeout_s=args.timeout,
         max_budget_usd=args.max_budget_usd,
         allow_tools=tuple(args.allow_tools),
+        neighbours=neighbours,
     )
+
+
+def _judge_runner(args: argparse.Namespace) -> ClaudeRunner:
+    """The judge runs with no skills and no tools, so it grades the text in front of it and nothing else."""
+    config = _config(args)
+    config.no_tools = True
+    return ClaudeRunner(config)
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -63,12 +79,32 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_lint(args: argparse.Namespace) -> int:
+    skills, issues = find_skills([Path(d) for d in args.dirs])
+    if not skills and not issues:
+        print("error: no SKILL.md found under the given directories", file=sys.stderr)
+        return EXIT_USAGE
+    issues += lint(skills, budget=args.budget, overlap=args.overlap)
+    for issue in issues:
+        print(issue)
+    errors = sum(i.severity == "error" for i in issues)
+    warnings = len(issues) - errors
+    print(f"{budget_summary(skills, args.budget)}; {errors} error(s), {warnings} warning(s)")
+    return EXIT_INVALID if errors or (args.strict and warnings) else EXIT_OK
+
+
 def print_triggers(report: TriggerReport) -> None:
     for r in report.results:
         expected = "fire" if r.should_trigger else "skip"
         err = f", {r.errors} error(s)" if r.errors else ""
-        print(f"  [{expected}] {r.fired}/{r.runs} fired{err}  {r.prompt[:70]}")
-    print(f"precision {_pct(report.precision)}  recall {_pct(report.recall)}  errors {report.errors}  cost ${report.cost_usd:.4f}")
+        owner = f", {r.owner} won {r.owner_fired}/{r.runs}" if r.owner else ""
+        print(f"  [{expected}] {r.fired}/{r.runs} fired{owner}{err}  {r.prompt[:70]}")
+    won, total = report.routing
+    routing = f"  routing {won}/{total}" if total else ""
+    print(
+        f"precision {_pct(report.precision)}  recall {_pct(report.recall)}{routing}  "
+        f"errors {report.errors}  cost ${report.cost_usd:.4f}"
+    )
 
 
 def cmd_triggers(args: argparse.Namespace) -> int:
@@ -77,20 +113,43 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
-    report = run_triggers(skill, load_triggers(skill.path), ClaudeRunner(_config(args)), args.n)
+    neighbours = _neighbours(args)
+    runner = ClaudeRunner(_config(args, neighbours))
+    report = run_triggers(skill, load_triggers(skill.path), runner, args.n, workers=args.jobs)
     print_triggers(report)
-    print(f"report: {_write_report(Path(args.out), 'triggers', report.to_dict())}")
+    data = report.to_dict()
+    data["meta"] = build_meta(
+        "triggers", skill.path, report.records, cli_version(args.claude_bin), args.n, neighbours=[s.name for s in neighbours]
+    )
+    print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
     return EXIT_OK
+
+
+def _num(v: float | None, fmt: str = ".0f") -> str:
+    return "n/a" if v is None else format(v, fmt)
 
 
 def print_compare(report: CompareReport) -> None:
     arms = [report.with_skill] + ([report.without_skill] if report.without_skill else [])
+    k = report.n
     for arm in arms:
-        print(f"  {arm.name:<14} pass {_pct(arm.pass_rate)} ({sum(arm.decided)}/{len(arm.decided)}), errors {arm.errors}")
+        d = arm.to_dict(k)
+        hat = [c[f"pass_hat_{k}"] for c in d["cases"].values() if c[f"pass_hat_{k}"] is not None]
+        print(
+            f"  {arm.name:<14} pass {_pct(arm.pass_rate)} ({sum(arm.decided)}/{len(arm.decided)})"
+            f"  pass^{k} {_pct(sum(hat) / len(hat) if hat else None)}  errors {arm.errors}"
+            f"  tokens in/out {_num(d['mean_input_tokens'])}/{_num(d['mean_output_tokens'])}"
+            f"  {_num(d['mean_duration_ms'] and d['mean_duration_ms'] / 1000, '.1f')}s"
+        )
     interval = report.interval()
     if interval:
         value, low, high = interval
-        print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]")
+        print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {report.verdict}")
+    for p in report.pairwise:
+        print(
+            f"  preference {p.case}: with skill won {p.wins}, lost {p.losses}, tied {p.ties}"
+            f"{f', {p.errors} error(s)' if p.errors else ''}  win rate {_pct(p.win_rate)}"
+        )
     print(f"cost ${report.cost_usd:.4f}")
 
 
@@ -100,12 +159,98 @@ def cmd_compare(args: argparse.Namespace) -> int:
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
-    runner = ClaudeRunner(_config(args))
+    neighbours = _neighbours(args)
+    runner = ClaudeRunner(_config(args, neighbours))
+    judge_runner = _judge_runner(args)
     report = run_compare(
-        skill, load_cases(skill.path), runner, ClaudeJudge(runner), args.n, baseline=not args.no_baseline, seed=args.seed
+        skill,
+        load_cases(skill.path),
+        runner,
+        ClaudeJudge(judge_runner),
+        args.n,
+        baseline=not args.no_baseline,
+        seed=args.seed,
+        workers=args.jobs,
+        pair_judge=ClaudePairJudge(judge_runner),
     )
     print_compare(report)
-    print(f"report: {_write_report(Path(args.out), 'compare', report.to_dict())}")
+    data = report.to_dict()
+    data["meta"] = build_meta(
+        "compare",
+        skill.path,
+        report.records,
+        cli_version(args.claude_bin),
+        args.n,
+        seed=args.seed,
+        neighbours=[s.name for s in neighbours],
+    )
+    print(f"report: {_write_report(Path(args.out), 'compare', data)}")
+    return EXIT_OK
+
+
+def _load_json(path: str) -> dict[str, Any]:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DiffError(f"cannot read report {path}: {exc}") from exc
+
+
+def cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        lines = diff_reports(_load_json(args.old), _load_json(args.new))
+    except DiffError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print("\n".join(lines))
+    return EXIT_OK
+
+
+def load_labels(path: Path) -> list[LabeledAnswer]:
+    """A YAML list of {rubric, answer, human: pass|fail, note?}."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SpecError(f"{path}: {exc}") from exc
+    if not isinstance(data, list) or not data:
+        raise SpecError(f"{path}: must be a non-empty list of {{rubric, answer, human}}")
+    items = []
+    for i, item in enumerate(data):
+        if not isinstance(item, dict):
+            raise SpecError(f"{path}: [{i}] must be a mapping")
+        human = item.get("human")
+        if human not in ("pass", "fail"):
+            raise SpecError(f"{path}: [{i}].human must be pass or fail")
+        for key in ("rubric", "answer"):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                raise SpecError(f"{path}: [{i}].{key} must be a non-empty string")
+        reference = item.get("reference")
+        if reference is not None and (not isinstance(reference, str) or not reference.strip()):
+            raise SpecError(f"{path}: [{i}].reference must be a non-empty string")
+        items.append(LabeledAnswer(item["rubric"], item["answer"], human == "pass", str(item.get("note", "")), reference))
+    return items
+
+
+def print_calibration(report: CalibrationReport) -> None:
+    c = report.confusion()
+    kappa = "n/a" if report.kappa is None else f"{report.kappa:.2f}"
+    print(f"agreement {_pct(report.agreement)}  kappa {kappa}  errors {report.errors}  cost ${report.cost_usd:.4f}")
+    print(
+        f"  both pass {c['both_pass']}  both fail {c['both_fail']}  "
+        f"judge pass/human fail {c['judge_pass_human_fail']}  judge fail/human pass {c['judge_fail_human_pass']}"
+    )
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    try:
+        items = load_labels(Path(args.labels))
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    report = run_calibration(items, ClaudeJudge(_judge_runner(args)), workers=args.jobs)
+    print_calibration(report)
+    data = report.to_dict()
+    data["meta"] = {"command": "calibrate", "claude_cli": cli_version(args.claude_bin), "model": args.model}
+    print(f"report: {_write_report(Path(args.out), 'calibrate', data)}")
     return EXIT_OK
 
 
@@ -127,12 +272,32 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("skill")
     p.set_defaults(func=cmd_validate)
 
-    def run_options(p: argparse.ArgumentParser) -> None:
-        p.add_argument("skill")
-        p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+    p = sub.add_parser("lint", help="check a set of skills offline: description length, budget and overlap")
+    p.add_argument("dirs", nargs="+", help="skill directories, or directories that contain skills")
+    p.add_argument("--budget", type=int, default=DEFAULT_BUDGET_CHARS, help=f"total description chars (default: {DEFAULT_BUDGET_CHARS})")
+    p.add_argument("--overlap", type=float, default=DEFAULT_OVERLAP, help=f"similarity that counts as overlap (default: {DEFAULT_OVERLAP})")
+    p.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
+    p.set_defaults(func=cmd_lint)
+
+    def claude_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("-j", "--jobs", type=int, default=1, help="runs at the same time (default: 1)")
         p.add_argument("--model", default=None, help="model alias or id passed to claude")
         p.add_argument("--timeout", type=float, default=300.0, help="seconds per run (default: 300)")
         p.add_argument("--max-budget-usd", type=float, default=None, help="spending cap per claude run")
+        p.add_argument("--claude-bin", default="claude")
+        p.add_argument("--out", default="runs", help="report directory (default: runs)")
+
+    def run_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("skill")
+        p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+        claude_options(p)
+        p.add_argument(
+            "--neighbour",
+            action="append",
+            default=[],
+            metavar="DIR",
+            help="install another skill next to this one, in both arms (repeatable)",
+        )
         p.add_argument(
             "--allow-tools",
             nargs="*",
@@ -140,8 +305,6 @@ def build_parser() -> argparse.ArgumentParser:
             choices=DEFAULT_BLOCKED_TOOLS,
             help="unblock tools that are blocked by default",
         )
-        p.add_argument("--claude-bin", default="claude")
-        p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
     p = sub.add_parser("triggers", help="measure when the skill fires")
     run_options(p)
@@ -152,15 +315,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-baseline", action="store_true", help="run only the arm with the skill")
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("diff", help="compare two reports of the same command")
+    p.add_argument("old")
+    p.add_argument("new")
+    p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("calibrate", help="measure how often the rubric judge agrees with human grades")
+    p.add_argument("labels", help="YAML list of {rubric, answer, human: pass|fail}")
+    claude_options(p)
+    p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_calibrate)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "n", 1) < 1:
-        print("error: -n must be at least 1", file=sys.stderr)
-        return EXIT_USAGE
-    return args.func(args)
+    for flag, value in (("-n", getattr(args, "n", 1)), ("--jobs", getattr(args, "jobs", 1))):
+        if value < 1:
+            print(f"error: {flag} must be at least 1", file=sys.stderr)
+            return EXIT_USAGE
+    try:
+        return args.func(args)
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
 
 
 if __name__ == "__main__":
