@@ -39,13 +39,24 @@ def test_exit_code_without_a_baseline_is_ok(zebra: Skill) -> None:
 
 
 def test_exit_code_reports_an_arm_where_every_run_errored(zebra: Skill) -> None:
-    runner = FakeRunner(lambda p, s: RunRecord(is_error=True, error="spawn failed") if s else RunRecord(final_text="no"))
+    runner = FakeRunner(
+        lambda p, s: RunRecord(is_error=True, error="spawn failed") if s else RunRecord(final_text="no")
+    )
     report = run_compare(zebra, load_cases(zebra.path), runner, None, n=3)
     assert compare_exit_code(report) == EXIT_INFRASTRUCTURE
 
 
 def test_compare_exits_5_when_claude_cannot_start(zebra: Skill, tmp_path: Path) -> None:
-    args = ["compare", str(zebra.path), "-n", "1", "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]
+    args = [
+        "compare",
+        str(zebra.path),
+        "-n",
+        "1",
+        "--claude-bin",
+        str(tmp_path / "no-claude"),
+        "--out",
+        str(tmp_path / "runs"),
+    ]
     assert main(args) == EXIT_INFRASTRUCTURE
 
 
@@ -53,11 +64,21 @@ def test_compare_exits_5_when_claude_cannot_start(zebra: Skill, tmp_path: Path) 
     ("with_text", "without_text", "expected"),
     [("ZEBRA-OK-4419", "no", EXIT_OK), ("no", "ZEBRA-OK-4419", EXIT_WORSE), ("no", "no", EXIT_INCONCLUSIVE)],
 )
-def test_regrade_exits_with_the_same_codes(zebra: Skill, tmp_path: Path, with_text: str, without_text: str, expected: int) -> None:
+def test_regrade_exits_with_the_same_codes(
+    zebra: Skill, tmp_path: Path, with_text: str, without_text: str, expected: int
+) -> None:
     report = _report(zebra, with_text, without_text)
     data = report.to_dict()
     data["meta"] = build_meta("compare", zebra.path, report.records, "test", 10)
     source = tmp_path / "compare.json"
     source.write_text(json.dumps(data))
-    args = ["regrade", str(source), str(zebra.path), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]
+    args = [
+        "regrade",
+        str(source),
+        str(zebra.path),
+        "--claude-bin",
+        str(tmp_path / "no-claude"),
+        "--out",
+        str(tmp_path / "runs"),
+    ]
     assert main(args) == expected

@@ -1,19 +1,20 @@
 """Command line: new, validate, lint, triggers, compare, diff, calibrate."""
+
 from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
-import tempfile
 import json
+import shutil
 import sys
-from datetime import datetime, timezone
+import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__
 import yaml
 
+from . import __version__
 from .checks import ClaudeJudge, ClaudePairJudge
 from .evals import (
     CalibrationReport,
@@ -28,14 +29,14 @@ from .evals import (
     run_triggers,
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
+from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
 from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
 from .spec import (
     Skill,
-    TriggerCase,
     SpecError,
+    TriggerCase,
     known_answer_coverage,
     load_cases,
     load_skill,
@@ -65,7 +66,7 @@ def _pct(value: float | None) -> str:
 
 def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
     # Microseconds keep two reports of one second apart; exist_ok=False makes a collision loud, never an overwrite.
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
     run_dir.mkdir(parents=True, exist_ok=False)
     path = run_dir / f"{report_name or command}.json"
@@ -216,7 +217,12 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
-        "triggers", skill.path, report.records, cli_version(args.claude_bin), args.n, neighbours=[s.name for s in neighbours]
+        "triggers",
+        skill.path,
+        report.records,
+        cli_version(args.claude_bin),
+        args.n,
+        neighbours=[s.name for s in neighbours],
     )
     data["meta"]["split"] = args.split
     test_set = _trigger_test_set(triggers)
@@ -366,7 +372,7 @@ def cmd_regrade(args: argparse.Namespace) -> int:
         "evals_sha256": evals_now,
         "judge_model": args.model,
         "judge_cli": cli_version(args.claude_bin),
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "regrade_of": {
             "report": str(Path(args.report).resolve()),
             "report_sha256": hashlib.sha256(source_bytes).hexdigest(),
@@ -403,7 +409,9 @@ def print_optimize(result: OptimizeResult) -> None:
     interval = result.interval()
     if interval is not None:
         value, low, high = interval
-        print(f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {result.verdict}")
+        print(
+            f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {result.verdict}"
+        )
     elif result.winner.index == 0:
         print("test: not run, since no candidate beat the original description on dev")
     print(f"cost ${result.spent_usd:.4f}")
@@ -518,7 +526,9 @@ def load_labels(path: Path) -> list[LabeledAnswer]:
         reference = item.get("reference")
         if reference is not None and (not isinstance(reference, str) or not reference.strip()):
             raise SpecError(f"{path}: [{i}].reference must be a non-empty string")
-        items.append(LabeledAnswer(item["rubric"], item["answer"], human == "pass", str(item.get("note", "")), reference))
+        items.append(
+            LabeledAnswer(item["rubric"], item["answer"], human == "pass", str(item.get("note", "")), reference)
+        )
     return items
 
 
@@ -566,8 +576,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("lint", help="check a set of skills offline: description length, budget and overlap")
     p.add_argument("dirs", nargs="+", help="skill directories, or directories that contain skills")
-    p.add_argument("--budget", type=int, default=DEFAULT_BUDGET_CHARS, help=f"total description chars (default: {DEFAULT_BUDGET_CHARS})")
-    p.add_argument("--overlap", type=float, default=DEFAULT_OVERLAP, help=f"similarity that counts as overlap (default: {DEFAULT_OVERLAP})")
+    p.add_argument(
+        "--budget",
+        type=int,
+        default=DEFAULT_BUDGET_CHARS,
+        help=f"total description chars (default: {DEFAULT_BUDGET_CHARS})",
+    )
+    p.add_argument(
+        "--overlap",
+        type=float,
+        default=DEFAULT_OVERLAP,
+        help=f"similarity that counts as overlap (default: {DEFAULT_OVERLAP})",
+    )
     p.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
     p.set_defaults(func=cmd_lint)
 
@@ -614,10 +634,18 @@ def build_parser() -> argparse.ArgumentParser:
     claude_options(p)
     p.add_argument("--max-cost-usd", type=float, required=True, help="total spending cap, the final test run included")
     p.add_argument("--iterations", type=int, default=5, help="most candidates to propose (default: 5)")
-    p.add_argument("--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)")
+    p.add_argument(
+        "--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)"
+    )
     p.add_argument("--proposer-model", default=None, help="model that writes candidates (default: --model)")
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
-    p.add_argument("--neighbour", action="append", default=[], metavar="DIR", help="install another skill next to this one (repeatable)")
+    p.add_argument(
+        "--neighbour",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="install another skill next to this one (repeatable)",
+    )
     p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_optimize)
 

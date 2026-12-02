@@ -1,4 +1,5 @@
 """Parse the `claude -p --output-format stream-json --verbose` event stream."""
+
 from __future__ import annotations
 
 import json

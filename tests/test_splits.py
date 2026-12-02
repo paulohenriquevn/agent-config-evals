@@ -62,7 +62,9 @@ def test_validate_rejects_an_unknown_split(skill_dir: Path) -> None:
 
 def test_validate_rejects_the_same_prompt_in_dev_and_test(skill_dir: Path) -> None:
     # A prompt in both sets leaks the test set into development; case and spacing do not make it new.
-    _triggers(skill_dir, [*TRIGGERS, {"prompt": "  what is the ZEBRA-77 code? ", "should_trigger": True, "split": "test"}])
+    _triggers(
+        skill_dir, [*TRIGGERS, {"prompt": "  what is the ZEBRA-77 code? ", "should_trigger": True, "split": "test"}]
+    )
     _case(skill_dir, "final", "What is the zebra-77 code?", split="test")
     _case(skill_dir, "dev-copy", "what is the zebra-77 code?")
     messages = [i.message for i in validate(skill_dir)]
@@ -85,13 +87,17 @@ def test_runs_use_the_dev_split_unless_asked(skill_dir: Path, tmp_path: Path) ->
     assert {r["case"] for r in _reports(tmp_path, "compare")[-1]["with_skill"]["runs"]} == {"example", "final"}
 
 
-def test_a_split_with_nothing_in_it_is_a_usage_error(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_split_with_nothing_in_it_is_a_usage_error(
+    skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert main(["compare", str(skill_dir), "--split", "test", *_no_claude(tmp_path)]) == 2
     assert "no cases in split 'test'" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
 
 
-def test_each_look_at_the_test_set_is_counted(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_each_look_at_the_test_set_is_counted(
+    skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     _case(skill_dir, "final", "What is zebra-78?", split="test")
     run = ["compare", str(skill_dir), "-n", "1", "--split", "test", *_no_claude(tmp_path)]
 

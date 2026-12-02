@@ -52,7 +52,9 @@ def test_owner_field_is_validated_and_loaded(skill_dir: Path) -> None:
     )
     assert validate(skill_dir) == []
     assert load_triggers(skill_dir)[1].owner == "deploy-helper"
-    path.write_text("- {prompt: a, should_trigger: true, owner: x}\n- {prompt: b, should_trigger: false, owner: Bad_Name}\n")
+    path.write_text(
+        "- {prompt: a, should_trigger: true, owner: x}\n- {prompt: b, should_trigger: false, owner: Bad_Name}\n"
+    )
     fields = {i.field for i in validate(skill_dir)}
     assert {"[0].owner", "[1].owner"} <= fields
 
@@ -143,7 +145,9 @@ def test_compare_reports_pass_hat_k_and_verdict(skill: Skill) -> None:
     with_answers = iter(["GOOD", "GOOD", "bad"])
 
     def answer(prompt, s) -> RunRecord:
-        return RunRecord(final_text=next(with_answers) if s else "bad", input_tokens=100, output_tokens=10, duration_ms=1000)
+        return RunRecord(
+            final_text=next(with_answers) if s else "bad", input_tokens=100, output_tokens=10, duration_ms=1000
+        )
 
     report = run_compare(skill, [case], FakeRunner(answer), None, n=3)
     data = report.to_dict()
@@ -197,7 +201,9 @@ def test_pairwise_judge_error_is_counted_not_scored(skill: Skill) -> None:
         raise JudgeError("garbage")
 
     case = OutcomeCase("c", "p", [Check("contains", "x")], preference="any")
-    report = run_compare(skill, [case], FakeRunner(lambda p, s: RunRecord(final_text="x")), None, n=2, pair_judge=broken)
+    report = run_compare(
+        skill, [case], FakeRunner(lambda p, s: RunRecord(final_text="x")), None, n=2, pair_judge=broken
+    )
     assert (report.pairwise[0].errors, report.pairwise[0].decided) == (2, 0)
     assert report.pairwise[0].win_rate is None
 
@@ -297,7 +303,10 @@ def test_calibrate_judge_error_left_out() -> None:
 def test_calibrate_rejects_bad_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     labels = tmp_path / "labels.yaml"
     labels.write_text("- {rubric: r, answer: a, human: maybe}\n")
-    assert main(["calibrate", str(labels), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]) == 1
+    assert (
+        main(["calibrate", str(labels), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")])
+        == 1
+    )
     assert "human must be pass or fail" in capsys.readouterr().err
 
 
@@ -385,7 +394,9 @@ def test_compare_against_another_version(tmp_path: Path, skill: Skill) -> None:
         run_compare(skill, [case], runner, None, n=1, baseline_skill=Skill("other", "x", old_dir))
 
 
-def test_compare_refuses_baseline_identical_to_skill(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_compare_refuses_baseline_identical_to_skill(
+    skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     # A baseline that is a symlink to (or a copy of) the skill under test measures nothing.
     link = tmp_path / "baseline" / "demo"
     link.parent.mkdir()

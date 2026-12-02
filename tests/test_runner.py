@@ -20,6 +20,7 @@ def flag_values(cmd: list[str], flag: str) -> list[str]:
     end = next((i for i, arg in enumerate(rest) if arg.startswith("--")), len(rest))
     return rest[:end]
 
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
@@ -42,7 +43,9 @@ def test_parse_stream_without_result_is_error() -> None:
 
 
 def test_parse_stream_error_result() -> None:
-    record = parse_stream(['{"type": "result", "subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 0.5}'])
+    record = parse_stream(
+        ['{"type": "result", "subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 0.5}']
+    )
     assert record.is_error is True
     assert record.error == "error_max_budget_usd"
     assert record.cost_usd == 0.5
@@ -109,7 +112,7 @@ def test_nonzero_exit_is_error(skill: Skill, tmp_path: Path) -> None:
 def test_runner_sees_skill_only_in_with_arm(skill: Skill, tmp_path: Path) -> None:
     # The fake CLI reports a Skill call only when the project skill directory exists in its cwd.
     body = (
-        'if [ -d .claude/skills/demo ]; then\n'
+        "if [ -d .claude/skills/demo ]; then\n"
         '  echo \'{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"demo"}}]}}\'\n'
         "fi\n"
         'echo \'{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.001,"result":"done"}\'\n'
@@ -120,8 +123,10 @@ def test_runner_sees_skill_only_in_with_arm(skill: Skill, tmp_path: Path) -> Non
 
 
 @pytest.mark.live
-@pytest.mark.skipif(shutil.which("claude") is None or os.environ.get("SKILL_EVALS_LIVE") != "1",
-                    reason="set SKILL_EVALS_LIVE=1 with the claude CLI installed to spend real credit")
+@pytest.mark.skipif(
+    shutil.which("claude") is None or os.environ.get("SKILL_EVALS_LIVE") != "1",
+    reason="set SKILL_EVALS_LIVE=1 with the claude CLI installed to spend real credit",
+)
 def test_live_zebra_probe_fires_only_with_skill() -> None:
     skill = load_skill(EXAMPLES / "zebra-probe")
     runner = ClaudeRunner(RunConfig(model="haiku", max_budget_usd=0.2, timeout_s=180))

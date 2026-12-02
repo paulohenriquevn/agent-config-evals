@@ -5,6 +5,7 @@ Isolation comes from two things: each run gets a fresh temporary directory, and
 the session. The "with" arm copies the skill into <tmp>/.claude/skills/<name>/;
 the "without" arm has no .claude directory at all.
 """
+
 from __future__ import annotations
 
 import shutil

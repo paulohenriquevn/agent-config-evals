@@ -4,6 +4,7 @@ The proposer and the selection see only the `dev` trigger prompts. The `test` pr
 end, on the original description and the winner, so the reported difference comes from prompts the
 search never looked at.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -124,7 +125,9 @@ class OptimizeResult:
     def interval(self) -> tuple[float, float, float] | None:
         if self.test_original is None or self.test_winner is None:
             return None
-        pairs = [(correct_runs(w), correct_runs(o)) for w, o in zip(self.test_winner.results, self.test_original.results)]
+        pairs = [
+            (correct_runs(w), correct_runs(o)) for w, o in zip(self.test_winner.results, self.test_original.results)
+        ]
         return paired_bootstrap_diff_ci(pairs, seed=self.seed)
 
     @property
@@ -240,7 +243,9 @@ def _parse(reply_text: str) -> tuple[str, str]:
     return description.strip(), hypothesis.strip() if isinstance(hypothesis, str) else ""
 
 
-def _measure(skill: Skill, description: str, cases: Sequence[TriggerCase], runner: Runner, n: int, workers: int) -> TriggerReport:
+def _measure(
+    skill: Skill, description: str, cases: Sequence[TriggerCase], runner: Runner, n: int, workers: int
+) -> TriggerReport:
     with tempfile.TemporaryDirectory(prefix="skill-evals-optimize-") as tmp:
         path = with_description(skill.path, description, Path(tmp) / skill.name)
         return run_triggers(Skill(skill.name, description, path), list(cases), runner, n, workers=workers)

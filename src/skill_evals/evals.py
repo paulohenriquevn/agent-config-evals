@@ -1,18 +1,19 @@
 """The eval loops: does the skill trigger, does it change the outcome, and does the judge agree with people."""
+
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-import hashlib
 from typing import Any, TypeVar
 
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
 from .runner import Runner
 from .spec import OutcomeCase, Skill, TriggerCase
-from .stats import paired_bootstrap_diff_ci, cohen_kappa, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
+from .stats import cohen_kappa, paired_bootstrap_diff_ci, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
 from .stream import RunRecord
 
 T = TypeVar("T")
@@ -504,8 +505,11 @@ def run_regrade(
     if with_skill is None:
         raise RegradeError("the report has no with_skill arm")
     report = CompareReport(
-        str(source.get("skill")), with_skill, arm(source.get("without_skill"), "without_skill"),
-        int(source.get("seed") or 0), int(source.get("n") or 0),
+        str(source.get("skill")),
+        with_skill,
+        arm(source.get("without_skill"), "without_skill"),
+        int(source.get("seed") or 0),
+        int(source.get("n") or 0),
     )
     used = [current[name] for name in dict.fromkeys(r.case for r in with_skill.results)]
     report.case_fingerprints = {case.name: case_fingerprint(case) for case in used}

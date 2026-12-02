@@ -1,9 +1,10 @@
 """What a report needs so a later run can be compared with it, and the comparison itself."""
+
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +51,7 @@ def build_meta(
         "neighbours": sorted(neighbours),
         "n": n,
         "seed": seed,
-        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
 
@@ -111,7 +112,11 @@ def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         for arm in ("with_skill", "without_skill"):
             a, b = (old.get(arm) or {}), (new.get(arm) or {})
             # Reports before 0.4.0 have no operational rate; compare like with like.
-            key = "operational_pass_rate" if "operational_pass_rate" in a and "operational_pass_rate" in b else "pass_rate"
+            key = (
+                "operational_pass_rate"
+                if "operational_pass_rate" in a and "operational_pass_rate" in b
+                else "pass_rate"
+            )
             lines.append(f"{arm:<14} {_pct(a.get(key))} -> {_pct(b.get(key))}{_delta(a.get(key), b.get(key))}")
             for case, now in (b.get("cases") or {}).items():
                 was = (a.get("cases") or {}).get(case, {})
