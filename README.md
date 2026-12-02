@@ -4,7 +4,7 @@ Create [Claude Code skills](https://docs.claude.com/en/docs/claude-code/skills) 
 
 Each eval runs the real `claude` CLI in headless mode, in a fresh temporary directory, with the skill installed as a project skill or left out. Your own skills in `~/.claude/skills` stay out of the session (`--setting-sources project`), so a result reflects the skill under test.
 
-Status: pre-1.0. The four commands below work and are tested; the file format may still change.
+Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
 ## Install
 
@@ -40,6 +40,14 @@ uv run skill-evals validate release-notes
 
 `validate` exits with 1 and names the file and field for each problem: a missing `name`, a name that does not match the directory, a `triggers.yaml` without both a positive and a negative case, a case without a prompt, an unknown check type or a regex that does not compile.
 
+## Check a set of skills before running anything
+
+```sh
+uv run skill-evals lint ~/.claude/skills
+```
+
+`lint` makes no model calls. It reports a description over 1024 characters (the limit the official `skill-creator` validator enforces), a total of all descriptions over `--budget` (default 15000, the figure skill-trigger-bench reports for the space Claude Code gives them; we have not measured it), pairs of skills whose descriptions are similar enough to compete for the same prompts, duplicate names, and frontmatter that Claude Code reads but strict YAML parsers reject.
+
 ## Measure when it fires
 
 `triggers.yaml` is a list of prompts:
@@ -65,7 +73,32 @@ On the bundled example, on 2026-12-02 with Claude Code 2.1.325:
 precision 100%  recall 100%  errors 0  cost $0.0149
 ```
 
-A run counts as fired when the stream shows a `Skill` tool call with this skill's name. A run that errors or times out is reported as an error and left out of precision and recall.
+A run counts as fired when the stream shows a `Skill` tool call with this skill's name. A run that errors or times out is reported as an error and left out of precision and recall. The JSON report gives each prompt's fire rate with a 95% Wilson interval.
+
+### Competing skills
+
+A skill rarely runs alone. `--neighbour <dir>` installs another skill next to the one under test, and a negative prompt can name the skill that should win it:
+
+```yaml
+- prompt: "What does status code v1-200 of the legacy zebra-v1 service mean?"
+  should_trigger: false
+  owner: zebra-legacy
+```
+
+```sh
+uv run skill-evals triggers examples/zebra-probe -n 2 --model haiku -j 4 --neighbour examples/neighbours/zebra-legacy
+```
+
+```
+  [fire] 2/2 fired  What is the zebra-77 status code?
+  [fire] 2/2 fired  Tell me what zebra-77 means for the example service.
+  [skip] 0/2 fired  How many stripes does a zebra have?
+  [skip] 0/2 fired  What does HTTP status code 404 mean?
+  [skip] 0/2 fired, zebra-legacy won 2/2  What does status code v1-200 of the legacy zebra-v1 service mean?
+precision 100%  recall 100%  routing 2/2  errors 0  cost $0.0193
+```
+
+The owner wins a run only when it fires and the skill under test does not. Neighbours are installed in both arms of `compare` too, so the baseline is the same environment minus one skill.
 
 ## Measure whether it helps
 
@@ -76,30 +109,80 @@ prompt: "What is the zebra-77 status code?"
 checks:
   - contains: "ZEBRA-OK-4419"
   - rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
+preference: "Prefer the answer that gives the documented zebra-77 code and what it means, without guessing."
+reference: "The example service documents zebra-77 as ZEBRA-OK-4419, meaning the service is healthy."
 ```
 
-Check types: `contains`, `not_contains`, `regex`, `not_regex` and `rubric`. A `rubric` is graded by Claude through the same CLI, with no skill and no tools. A judge reply that is not `{"pass": bool, "reason": str}` is reported as a judge error, never as a pass.
+Check types: `contains`, `not_contains`, `regex`, `not_regex` and `rubric`. A `rubric` is graded by Claude through the same CLI, with no skills and no tools at all (`--tools ""`). A judge reply that is not `{"pass": bool, "reason": str}` is reported as a judge error, never as a pass.
+
+`reference` is what the judges need to know and the skill knows. Without it, a judge that has never seen your documentation can mark the right answer as a guess. In our first run of the example, the pairwise judge preferred "I could not find zebra-77" over the correct code in all three pairs, and said so in its reasons.
 
 ```sh
-uv run skill-evals compare examples/zebra-probe -n 3 --model haiku
+uv run skill-evals compare examples/zebra-probe -n 3 --model haiku -j 4 --neighbour examples/neighbours/zebra-legacy
 ```
 
 ```
-  with_skill     pass 100% (3/3), errors 0
-  without_skill  pass 0% (0/3), errors 0
-difference +100%  95% interval [+100%, +100%]
-cost $0.0230
+  with_skill     pass 100% (3/3)  pass^3 100%  errors 0  tokens in/out 36929/203  2.8s
+  without_skill  pass 0% (0/3)  pass^3 0%  errors 0  tokens in/out 52479/887  6.1s
+difference +100%  95% interval [+100%, +100%]  verdict: helps
+  preference status-code: with skill won 3, lost 0, tied 0  win rate 100%
+cost $0.0237
 ```
 
-`compare` runs every case `-n` times with the skill and `-n` times without it, and reports the pass-rate difference with a percentile bootstrap interval (`--seed` makes it reproducible). With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill.
+`compare` runs every case `-n` times with the skill and `-n` times without it and reports:
 
-Each command writes a JSON report under `runs/<timestamp>-<command>/`, with every run's final answer, check results and cost.
+- the pass rate per arm, and per case pass@1, pass@k (at least one of k runs passes) and pass^k (all k pass), with k = `-n`;
+- mean input and output tokens, turns and wall time per arm, so you see what the skill costs in context;
+- the pass-rate difference with a percentile bootstrap interval (`--seed` makes it reproducible) and a verdict: `helps` when the whole interval is above zero, `hurts` when it is below, `no clear difference` otherwise. A skill whose baseline already passes shows up here as no clear difference;
+- for cases with `preference`, a blind pairwise judgement. The judge sees the two answers as A and B without knowing which used the skill, and every pair is judged twice with the positions swapped. A win counts only when it survives the swap; a verdict that flips with the order counts as a tie.
+
+With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill.
+
+## Check the judge against people
+
+A rubric judge is only as good as its agreement with the person who wrote the rubric. Grade a few answers yourself:
+
+```yaml
+- rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
+  answer: "ZEBRA-OK-4419"
+  human: fail
+  note: "code without its meaning"
+```
+
+```sh
+uv run skill-evals calibrate examples/calibration/zebra-rubric.yaml --model haiku
+```
+
+```
+agreement 100%  kappa 1.00  errors 0  cost $0.0041
+  both pass 3  both fail 3  judge pass/human fail 0  judge fail/human pass 0
+```
+
+The report lists every disagreement with the judge's reason. Six labels are enough to see the mechanism and far too few to trust a judge; grow the file with real answers you graded.
+
+## Compare two runs
+
+Each command writes a JSON report under `runs/<timestamp>-<command>/` with every run's final answer, check results, tokens and cost, plus a `meta` block: skill-evals and Claude Code versions, the model seen in the stream, sha256 of the skill without `evals/` and of `evals/` alone, neighbours, `-n` and seed.
+
+```sh
+uv run skill-evals diff runs/<old>/compare.json runs/<new>/compare.json
+```
+
+```
+setup  evals_sha256: 9b51af64... -> 03bc7780...
+with_skill     100% -> 100%
+without_skill  0% -> 0%
+verdict        helps -> helps
+preference     status-code: win rate 0% -> 100%  (+100%)
+```
+
+`diff` says first what changed in the setup (skill, evals, model, CLI), so a moved number is never read without its cause. Run the same evals after a model or Claude Code update to see whether a skill still earns its place.
 
 ## Safety and cost
 
 Every run uses your Claude Code login and spends your usage or credit. Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch are blocked by default, because without that the agent can read and run things outside the temporary directory. `--allow-tools Bash` unblocks one when a skill needs it. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
-`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. Reports include the total cost, judge calls included.
+`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
 
 ## Tests
 
@@ -110,9 +193,10 @@ SKILL_EVALS_LIVE=1 uv run pytest -m live       # one real run with and without t
 
 ## Limits
 
-- Runs are sequential.
+- Only Claude Code. Other agents are out of scope.
+- The description budget is a reported figure, not one this project measured.
 - Trigger rates depend on the model and on the other skills Claude Code ships with, which stay visible even with `--setting-sources project`. Record the model and the CLI version with your results.
-- The judge is a single Claude call per check, not calibrated against human grades.
+- The rubric judge is one Claude call per check. `calibrate` measures it against your grades; the bundled labels are six examples, not a calibration.
 
 ## License
 

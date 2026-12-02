@@ -6,6 +6,22 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `skill-evals lint` checks a set of skills offline: description length, total description budget, overlapping descriptions, duplicate names and frontmatter that strict YAML rejects.
+- `triggers --neighbour` installs competing skills, and a negative prompt can name the `owner` that should win it; the report shows how often it did.
+- `compare` reports pass@1, pass@k and pass^k per case, mean tokens, turns and wall time per arm, and a verdict (`helps`, `hurts`, `no clear difference`).
+- `preference` in a case runs a blind pairwise judge on the answers with and without the skill, judged in both orders.
+- `reference` in a case gives the judges the ground truth they need to grade.
+- `skill-evals calibrate` measures the rubric judge against human grades (agreement and Cohen's kappa).
+- Every report carries a `meta` block (versions, model, hashes of the skill and the evals), and `skill-evals diff` compares two reports.
+- `-j/--jobs` runs several `claude` processes at a time.
+- Trigger fire rates come with a 95% Wilson interval.
+
+### Changed
+
+- Judges run with no tools at all (`--tools ""`), so they grade the answer instead of inspecting their workspace.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

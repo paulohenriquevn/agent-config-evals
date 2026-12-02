@@ -6,3 +6,6 @@
   should_trigger: false
 - prompt: "What does HTTP status code 404 mean?"
   should_trigger: false
+- prompt: "What does status code v1-200 of the legacy zebra-v1 service mean?"
+  should_trigger: false
+  owner: zebra-legacy
