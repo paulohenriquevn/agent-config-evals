@@ -1,0 +1,7 @@
+.claude/
+BACKLOG.md
+.venv/
+__pycache__/
+*.pyc
+runs/
+.pytest_cache/

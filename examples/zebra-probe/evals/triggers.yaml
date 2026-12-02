@@ -1,0 +1,8 @@
+- prompt: "What is the zebra-77 status code?"
+  should_trigger: true
+- prompt: "Tell me what zebra-77 means for the example service."
+  should_trigger: true
+- prompt: "How many stripes does a zebra have?"
+  should_trigger: false
+- prompt: "What does HTTP status code 404 mean?"
+  should_trigger: false
