@@ -159,6 +159,21 @@ ok
 
 A case that needs a project to work on ships it in `files/` next to `case.yaml`; the directory is copied into each run's working directory before the prompt.
 
+### Exit codes
+
+`compare` and `regrade` exit with the verdict, so a CI job can gate on it without reading the report:
+
+| Code | Meaning |
+|---|---|
+| 0 | `helps`, or `--no-baseline` (no comparison asked for) |
+| 1 | the skill or its evals are invalid |
+| 2 | usage error, such as a baseline identical to the skill |
+| 3 | `no clear difference`: inconclusive, never a pass |
+| 4 | `hurts` |
+| 5 | every run of an arm errored, for example `claude` could not start: no result at all |
+
+A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `skill-evals compare ... || [ $? -eq 3 ]`.
+
 ## Check the judge against people
 
 A rubric judge is only as good as its agreement with the person who wrote the rubric. Grade a few answers yourself:

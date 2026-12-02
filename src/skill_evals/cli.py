@@ -40,6 +40,18 @@ from .spec import (
 )
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
+# compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
+EXIT_INCONCLUSIVE, EXIT_WORSE, EXIT_INFRASTRUCTURE = 3, 4, 5
+
+
+def compare_exit_code(report: CompareReport) -> int:
+    """0 helps, 3 no clear difference, 4 hurts, 5 an arm where no run could be graded."""
+    if report.without_skill is None:
+        return EXIT_OK
+    for arm in (report.with_skill, report.without_skill):
+        if arm.results and all(r.is_error for r in arm.results):
+            return EXIT_INFRASTRUCTURE
+    return {"helps": EXIT_OK, "hurts": EXIT_WORSE}.get(report.verdict, EXIT_INCONCLUSIVE)
 
 
 def _pct(value: float | None) -> str:
@@ -241,7 +253,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
-    return EXIT_OK
+    return _report_exit(report)
 
 
 def cmd_regrade(args: argparse.Namespace) -> int:
@@ -299,7 +311,16 @@ def cmd_regrade(args: argparse.Namespace) -> int:
         },
     }
     print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
-    return EXIT_OK
+    return _report_exit(report)
+
+
+def _report_exit(report: CompareReport) -> int:
+    code = compare_exit_code(report)
+    if code == EXIT_INFRASTRUCTURE:
+        print("error: every run of an arm errored; see the report for the errors", file=sys.stderr)
+    elif code != EXIT_OK:
+        print(f"exit {code}: verdict {report.verdict}", file=sys.stderr)
+    return code
 
 
 def _load_json(path: str) -> dict[str, Any]:
