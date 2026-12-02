@@ -1,4 +1,5 @@
 """Small statistics helpers, standard library only."""
+
 from __future__ import annotations
 
 import math
@@ -46,7 +47,7 @@ def cohen_kappa(a: Sequence[bool], b: Sequence[bool]) -> float | None:
     if len(a) != len(b) or not a:
         return None
     n = len(a)
-    observed = sum(x == y for x, y in zip(a, b)) / n
+    observed = sum(x == y for x, y in zip(a, b, strict=True)) / n
     pa, pb = sum(a) / n, sum(b) / n
     expected = pa * pb + (1 - pa) * (1 - pb)
     if expected == 1:

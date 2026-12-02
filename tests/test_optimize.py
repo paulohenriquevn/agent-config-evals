@@ -175,7 +175,9 @@ def _with_splits(skill_dir: Path) -> None:
     (skill_dir / "evals" / "triggers.yaml").write_text(yaml.safe_dump(items))
 
 
-def test_cli_requires_a_test_split_and_a_cost_cap(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_requires_a_test_split_and_a_cost_cap(
+    skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     common = [str(skill_dir), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]
     with pytest.raises(SystemExit) as exc:
         main(["optimize", *common])
@@ -189,7 +191,18 @@ def test_cli_writes_the_winner_and_leaves_the_skill_alone(skill_dir: Path, tmp_p
     # With no claude binary every proposal fails, so the original stays and nothing reaches the test set.
     _with_splits(skill_dir)
     before = hashlib.sha256((skill_dir / "SKILL.md").read_bytes()).hexdigest()
-    code = main(["optimize", str(skill_dir), "--max-cost-usd", "1", "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")])
+    code = main(
+        [
+            "optimize",
+            str(skill_dir),
+            "--max-cost-usd",
+            "1",
+            "--claude-bin",
+            str(tmp_path / "no-claude"),
+            "--out",
+            str(tmp_path / "runs"),
+        ]
+    )
 
     (run_dir,) = (tmp_path / "runs").glob("*-optimize")
     report = json.loads((run_dir / "optimize.json").read_text())

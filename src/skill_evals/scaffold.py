@@ -1,4 +1,5 @@
 """Create a new skill directory that ships with evals from the first file."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -57,7 +58,9 @@ def new_skill(root: Path, name: str, description: str) -> Path:
     case_dir.mkdir(parents=True)
     title = name.replace("-", " ").capitalize()
     quoted = description.replace('"', '\\"')
-    (skill_dir / "SKILL.md").write_text(SKILL_TEMPLATE.format(name=name, description=f'"{quoted}"', title=title), encoding="utf-8")
+    (skill_dir / "SKILL.md").write_text(
+        SKILL_TEMPLATE.format(name=name, description=f'"{quoted}"', title=title), encoding="utf-8"
+    )
     (skill_dir / "evals" / "triggers.yaml").write_text(TRIGGERS_TEMPLATE, encoding="utf-8")
     (case_dir / "case.yaml").write_text(CASE_TEMPLATE, encoding="utf-8")
     return skill_dir

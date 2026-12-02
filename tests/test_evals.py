@@ -90,7 +90,9 @@ def test_judge_runs_without_skill_and_reports_cost() -> None:
 
 
 def test_errored_run_is_not_a_pass() -> None:
-    result = evaluate_case(OutcomeCase("c", "p", [Check("not_contains", "x")]), RunRecord(is_error=True, error="timeout"), None)
+    result = evaluate_case(
+        OutcomeCase("c", "p", [Check("not_contains", "x")]), RunRecord(is_error=True, error="timeout"), None
+    )
     assert result.is_error is True
     assert result.passed is False
 
