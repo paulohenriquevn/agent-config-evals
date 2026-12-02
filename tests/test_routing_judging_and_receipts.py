@@ -297,7 +297,7 @@ def test_calibrate_judge_error_left_out() -> None:
 def test_calibrate_rejects_bad_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     labels = tmp_path / "labels.yaml"
     labels.write_text("- {rubric: r, answer: a, human: maybe}\n")
-    assert main(["calibrate", str(labels)]) == 1
+    assert main(["calibrate", str(labels), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]) == 1
     assert "human must be pass or fail" in capsys.readouterr().err
 
 
@@ -383,3 +383,14 @@ def test_compare_against_another_version(tmp_path: Path, skill: Skill) -> None:
 
     with pytest.raises(ValueError):
         run_compare(skill, [case], runner, None, n=1, baseline_skill=Skill("other", "x", old_dir))
+
+
+def test_compare_refuses_baseline_identical_to_skill(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A baseline that is a symlink to (or a copy of) the skill under test measures nothing.
+    link = tmp_path / "baseline" / "demo"
+    link.parent.mkdir()
+    link.symlink_to(skill_dir)
+    # A missing binary and a temp --out keep a regression from spending real model calls.
+    args = ["compare", str(skill_dir), "--baseline", str(link), "--claude-bin", str(tmp_path / "no-claude")]
+    assert main([*args, "--out", str(tmp_path / "runs")]) == 2
+    assert "same files as the skill under test" in capsys.readouterr().err

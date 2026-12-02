@@ -9,7 +9,7 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 
 - A case can ship a `files/` directory, copied into the run's working directory (#8).
-- `compare --baseline <dir>` compares against another version of the same skill instead of no skill (#8).
+- `compare --baseline <dir>` compares against another version of the same skill instead of no skill, and refuses a baseline with the same files as the skill, such as a symlink to it (#8, #9).
 
 ### Fixed
 
