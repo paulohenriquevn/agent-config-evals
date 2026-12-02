@@ -297,7 +297,7 @@ def test_calibrate_judge_error_left_out() -> None:
 def test_calibrate_rejects_bad_labels(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     labels = tmp_path / "labels.yaml"
     labels.write_text("- {rubric: r, answer: a, human: maybe}\n")
-    assert main(["calibrate", str(labels)]) == 1
+    assert main(["calibrate", str(labels), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(tmp_path / "runs")]) == 1
     assert "human must be pass or fail" in capsys.readouterr().err
 
 
@@ -346,3 +346,51 @@ def test_diff_shows_pairwise_win_rate() -> None:
         }
 
     assert "preference     c: win rate 0% -> 100%  (+100%)" in diff_reports(report(0.0), report(1.0))
+
+
+# --- fixtures and versus-version comparison -----------------------------------------------------
+
+
+def test_case_files_are_loaded_and_copied(tmp_path: Path, skill_dir: Path, skill: Skill) -> None:
+    from skill_evals.spec import load_cases
+
+    files = skill_dir / "evals" / "cases" / "example" / "files"
+    (files / "src").mkdir(parents=True)
+    (files / "src" / "app.py").write_text("print('hi')\n")
+    case = load_cases(skill_dir)[0]
+    assert case.files == files
+
+    workdir = tmp_path / "run"
+    prepare_workspace(workdir, skill, files=files)
+    assert (workdir / "src" / "app.py").read_text() == "print('hi')\n"
+    assert (workdir / ".claude" / "skills" / "demo" / "SKILL.md").is_file()
+
+    runner = FakeRunner(lambda p, s: RunRecord(final_text="x"))
+    run_compare(skill, [case], runner, None, n=1)
+    assert runner.files == [files, files]
+
+
+def test_compare_against_another_version(tmp_path: Path, skill: Skill) -> None:
+    old_dir = tmp_path / "old" / "demo"
+    old_dir.mkdir(parents=True)
+    (old_dir / "SKILL.md").write_text("---\nname: demo\ndescription: Old.\n---\n")
+    old = Skill("demo", "Old.", old_dir)
+    case = OutcomeCase("c", "p", [Check("contains", "new")])
+    runner = FakeRunner(lambda p, s: RunRecord(final_text="new" if s.path == skill.path else "old"))
+
+    report = run_compare(skill, [case], runner, None, n=2, baseline_skill=old)
+    assert (report.with_skill.pass_rate, report.without_skill.pass_rate) == (1.0, 0.0)
+
+    with pytest.raises(ValueError):
+        run_compare(skill, [case], runner, None, n=1, baseline_skill=Skill("other", "x", old_dir))
+
+
+def test_compare_refuses_baseline_identical_to_skill(skill_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A baseline that is a symlink to (or a copy of) the skill under test measures nothing.
+    link = tmp_path / "baseline" / "demo"
+    link.parent.mkdir()
+    link.symlink_to(skill_dir)
+    # A missing binary and a temp --out keep a regression from spending real model calls.
+    args = ["compare", str(skill_dir), "--baseline", str(link), "--claude-bin", str(tmp_path / "no-claude")]
+    assert main([*args, "--out", str(tmp_path / "runs")]) == 2
+    assert "same files as the skill under test" in capsys.readouterr().err

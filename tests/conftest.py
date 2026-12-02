@@ -28,7 +28,9 @@ class FakeRunner:
     def __init__(self, answer: Callable[[str, Skill | None], RunRecord]) -> None:
         self.answer = answer
         self.calls: list[tuple[str, str | None]] = []
+        self.files: list[Path | None] = []
 
-    def __call__(self, prompt: str, skill: Skill | None) -> RunRecord:
+    def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord:
         self.calls.append((prompt, skill.name if skill else None))
+        self.files.append(files)
         return self.answer(prompt, skill)

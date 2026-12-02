@@ -50,7 +50,7 @@ class DiffError(Exception):
     """The two reports cannot be compared."""
 
 
-_META_KEYS = ("claude_cli", "models", "skill_sha256", "evals_sha256", "neighbours", "n")
+_META_KEYS = ("claude_cli", "models", "skill_sha256", "baseline_skill_sha256", "evals_sha256", "neighbours", "n")
 
 
 def _pct(v: float | None) -> str:

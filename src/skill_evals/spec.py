@@ -63,6 +63,7 @@ class OutcomeCase:
     checks: list[Check] = field(default_factory=list)
     preference: str | None = None  # criterion for the blind pairwise judge
     reference: str | None = None  # facts the judges need to grade, which the skill knows and they do not
+    files: Path | None = None  # copied into the run's working directory before the prompt
 
 
 def is_valid_skill_name(name: str) -> bool:
@@ -260,6 +261,13 @@ def load_cases(skill_dir: Path) -> list[OutcomeCase]:
         data = _load_yaml(path)
         checks = [Check(type=k, value=v) for item in data["checks"] for k, v in item.items()]
         cases.append(
-            OutcomeCase(name=path.parent.name, prompt=str(data["prompt"]), checks=checks, preference=data.get("preference"), reference=data.get("reference"))
+            OutcomeCase(
+                name=path.parent.name,
+                prompt=str(data["prompt"]),
+                checks=checks,
+                preference=data.get("preference"),
+                reference=data.get("reference"),
+                files=path.parent / "files" if (path.parent / "files").is_dir() else None,
+            )
         )
     return cases

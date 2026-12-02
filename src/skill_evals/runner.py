@@ -22,7 +22,7 @@ DEFAULT_BLOCKED_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "W
 
 
 class Runner(Protocol):
-    def __call__(self, prompt: str, skill: Skill | None) -> RunRecord: ...
+    def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord: ...
 
 
 @dataclass
@@ -57,8 +57,12 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
     blocked = config.blocked_tools()
     if config.no_tools:
         cmd += ["--tools", ""]
-    elif blocked:
-        cmd += ["--disallowed-tools", *blocked]
+    else:
+        if blocked:
+            cmd += ["--disallowed-tools", *blocked]
+        if config.allow_tools:
+            # Not being disallowed is not enough: in print mode a tool that needs approval is denied.
+            cmd += ["--allowedTools", *config.allow_tools]
     if config.model:
         cmd += ["--model", config.model]
     if config.max_budget_usd is not None:
@@ -73,12 +77,17 @@ def _install(workdir: Path, skill: Skill) -> None:
     shutil.copytree(skill.path, target, ignore=shutil.ignore_patterns("evals"))
 
 
-def prepare_workspace(workdir: Path, skill: Skill | None, neighbours: tuple[Skill, ...] = ()) -> None:
+def prepare_workspace(
+    workdir: Path, skill: Skill | None, neighbours: tuple[Skill, ...] = (), files: Path | None = None
+) -> None:
     """Install the skill and its neighbours as project skills in workdir.
 
     Without a skill, only the neighbours are installed: the baseline is the same environment
     minus the skill under test.
     """
+    if files is not None:
+        # Fixtures first, so a fixture can never replace the installed skills.
+        shutil.copytree(files, workdir, dirs_exist_ok=True)
     for neighbour in neighbours:
         if skill is None or neighbour.name != skill.name:
             _install(workdir, neighbour)
@@ -92,10 +101,10 @@ class ClaudeRunner:
     def __init__(self, config: RunConfig | None = None) -> None:
         self.config = config or RunConfig()
 
-    def __call__(self, prompt: str, skill: Skill | None) -> RunRecord:
+    def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord:
         with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:
             workdir = Path(tmp)
-            prepare_workspace(workdir, skill, self.config.neighbours)
+            prepare_workspace(workdir, skill, self.config.neighbours, files)
             cmd = build_command(prompt, self.config)
             try:
                 proc = subprocess.run(

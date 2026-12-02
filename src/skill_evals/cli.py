@@ -14,7 +14,7 @@ import yaml
 from .checks import ClaudeJudge, ClaudePairJudge
 from .evals import CalibrationReport, CompareReport, LabeledAnswer, TriggerReport, run_calibration, run_compare, run_triggers
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
-from .receipt import DiffError, build_meta, diff_reports
+from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
 from .spec import Skill, SpecError, load_cases, load_skill, load_triggers, read_skill_definition, validate
@@ -141,6 +141,11 @@ def print_compare(report: CompareReport) -> None:
             f"  tokens in/out {_num(d['mean_input_tokens'])}/{_num(d['mean_output_tokens'])}"
             f"  {_num(d['mean_duration_ms'] and d['mean_duration_ms'] / 1000, '.1f')}s"
         )
+        if d["runs_with_permission_denials"]:
+            print(
+                f"    warning: {d['runs_with_permission_denials']} run(s) had a tool call denied; "
+                "pass --allow-tools if the skill needs that tool"
+            )
     interval = report.interval()
     if interval:
         value, low, high = interval
@@ -159,6 +164,20 @@ def cmd_compare(args: argparse.Namespace) -> int:
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
+    baseline_skill = None
+    if args.baseline:
+        baseline_skill = read_skill_definition(Path(args.baseline))
+        if baseline_skill.name != skill.name:
+            print(f"error: --baseline is skill {baseline_skill.name!r}, expected {skill.name!r}", file=sys.stderr)
+            return EXIT_USAGE
+        if tree_hash(baseline_skill.path, include_evals=False) == tree_hash(skill.path, include_evals=False):
+            print(
+                f"error: --baseline {args.baseline} has the same files as the skill under test "
+                f"(resolves to {baseline_skill.path.resolve()}); materialize the old version, "
+                "for example with git archive",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
     judge_runner = _judge_runner(args)
@@ -172,7 +191,10 @@ def cmd_compare(args: argparse.Namespace) -> int:
         seed=args.seed,
         workers=args.jobs,
         pair_judge=ClaudePairJudge(judge_runner),
+        baseline_skill=baseline_skill,
     )
+    if baseline_skill is not None:
+        report.without_skill.name = "baseline"
     print_compare(report)
     data = report.to_dict()
     data["meta"] = build_meta(
@@ -184,6 +206,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
         seed=args.seed,
         neighbours=[s.name for s in neighbours],
     )
+    if baseline_skill is not None:
+        data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
     return EXIT_OK
 
@@ -303,7 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
             nargs="*",
             default=[],
             choices=DEFAULT_BLOCKED_TOOLS,
-            help="unblock tools that are blocked by default",
+            help="unblock and grant tools that are blocked by default",
         )
 
     p = sub.add_parser("triggers", help="measure when the skill fires")
@@ -313,6 +337,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("compare", help="run outcome cases with and without the skill")
     run_options(p)
     p.add_argument("--no-baseline", action="store_true", help="run only the arm with the skill")
+    p.add_argument(
+        "--baseline",
+        metavar="DIR",
+        default=None,
+        help="compare against another version of the same skill instead of no skill",
+    )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_compare)
 

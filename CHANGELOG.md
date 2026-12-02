@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- A case can ship a `files/` directory, copied into the run's working directory (#8).
+- `compare --baseline <dir>` compares against another version of the same skill instead of no skill, and refuses a baseline with the same files as the skill, such as a symlink to it (#8, #9).
+
+### Fixed
+
+- `--allow-tools` now grants the tool with `--allowedTools`; before, print mode still denied it and `compare` measured runs that could not use it. Reports count runs with a denied tool call (#7).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -35,6 +46,7 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/paulohenriquevn/skill-evals/releases/tag/v0.1.0
