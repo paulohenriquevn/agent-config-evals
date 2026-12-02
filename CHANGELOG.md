@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- `skill-evals lint` checks a set of skills offline: description length, total description budget, overlapping descriptions, duplicate names and frontmatter that strict YAML rejects (#4).
+- `triggers --neighbour` installs competing skills, and a negative prompt can name the `owner` that should win it; the report shows how often it did (#4).
+- `compare` reports pass@1, pass@k and pass^k per case, mean tokens, turns and wall time per arm, and a verdict (`helps`, `hurts`, `no clear difference`) (#4).
+- `preference` in a case runs a blind pairwise judge on the answers with and without the skill, judged in both orders (#4).
+- `reference` in a case gives the judges the ground truth they need to grade (#4).
+- `skill-evals calibrate` measures the rubric judge against human grades (agreement and Cohen's kappa) (#4).
+- Every report carries a `meta` block (versions, model, hashes of the skill and the evals), and `skill-evals diff` compares two reports (#4).
+- `-j/--jobs` runs several `claude` processes at a time (#4).
+- Trigger fire rates come with a 95% Wilson interval (#4).
+
+### Changed
+
+- Judges run with no tools at all (`--tools ""`), so they grade the answer instead of inspecting their workspace (#4).
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
@@ -17,5 +35,6 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/paulohenriquevn/skill-evals/releases/tag/v0.1.0

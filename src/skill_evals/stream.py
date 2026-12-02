@@ -16,6 +16,10 @@ class RunRecord:
     final_text: str = ""
     cost_usd: float = 0.0
     num_turns: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    duration_ms: int = 0
+    model: str = ""
     is_error: bool = False
     error: str = ""
 
@@ -36,7 +40,9 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
         except json.JSONDecodeError:
             continue  # the CLI may print a non-JSON warning line; it carries no eval data
         kind = event.get("type")
-        if kind == "assistant":
+        if kind == "system" and event.get("subtype") == "init":
+            record.model = str(event.get("model") or "")
+        elif kind == "assistant":
             for block in event.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
                     name = block.get("name", "")
@@ -50,6 +56,14 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
             saw_result = True
             record.cost_usd = float(event.get("total_cost_usd") or 0.0)
             record.num_turns = int(event.get("num_turns") or 0)
+            record.duration_ms = int(event.get("duration_ms") or 0)
+            usage = event.get("usage") or {}
+            # Cached input counts as input: it is still context the skill put in front of the model.
+            record.input_tokens = sum(
+                int(usage.get(key) or 0)
+                for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+            )
+            record.output_tokens = int(usage.get("output_tokens") or 0)
             record.final_text = str(event.get("result") or last_text)
             if event.get("is_error") or event.get("subtype") != "success":
                 record.is_error = True
