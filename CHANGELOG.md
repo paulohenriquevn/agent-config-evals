@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Added
 
 - `split: dev|test` on trigger prompts and cases, and `--split dev|test|all` on `triggers` and `compare` (default `dev`). `validate` needs both kinds of trigger in each split and rejects a prompt that is in both; reports record the split and count earlier looks at the same test set (#21).
@@ -69,7 +71,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
