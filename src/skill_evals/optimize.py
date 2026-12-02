@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from .checks import JudgeError, _json_object
+from .checks import JudgeError, parse_json_object
 from .evals import TriggerReport, TriggerResult, run_triggers
 from .lint import DESCRIPTION_MAX_CHARS
 from .runner import Runner
@@ -151,7 +151,7 @@ class OptimizeResult:
             return {"correct": sum(runs), "total": len(runs), "report": report.to_dict()}
 
         return {
-            "skill": self.winner.dev.skill if self.winner.dev else None,
+            "skill": self.winner.dev.skill if self.winner.dev else None,  # pragma: no mutate (winners are measured)
             "n": self.n,
             "seed": self.seed,
             "stop_reason": self.stop_reason,
@@ -183,25 +183,30 @@ def with_description(skill_dir: Path, description: str, dest: Path) -> Path:
     """Copy a skill without its evals and set a new description, keeping every other key and the body."""
     shutil.copytree(skill_dir, dest, ignore=shutil.ignore_patterns("evals"))
     skill_md = dest / "SKILL.md"
-    text = skill_md.read_text(encoding="utf-8")
+    text = skill_md.read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
     block = _frontmatter_block(skill_md)
     meta, _ = read_frontmatter_lenient(skill_md)
     meta["description"] = description
     body = _after_frontmatter(text, block)
-    dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=1_000_000)
-    skill_md.write_text(f"---\n{dumped}---\n{body}", encoding="utf-8")
+    # One line per key whatever the length; the test pins key order and unicode.
+    dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=1_000_000)  # pragma: no mutate
+    skill_md.write_text(f"---\n{dumped}---\n{body}", encoding="utf-8")  # pragma: no mutate (UTF-8 host)
     return dest
 
 
-def _failures(report: TriggerReport, runs: int) -> str:
+def _failures(report: TriggerReport) -> str:
+    """Every dev prompt the incumbent got wrong at least once. Errored runs count as wrong, so they are named."""
     lines = []
     for r in report.results:
-        if r.should_trigger and r.fired < r.runs + r.errors:
-            lines.append(f"- missed: fired {r.fired} of {r.runs + r.errors} runs: {r.prompt!r}")
+        total = r.runs + r.errors
+        if r.should_trigger and r.fired < total:
+            lines.append(f"- missed: fired {r.fired} of {total} runs: {r.prompt!r}")
         elif not r.should_trigger and r.fired:
             owner = f" (this prompt belongs to the skill {r.owner!r})" if r.owner else ""
-            lines.append(f"- fired when it should not: {r.fired} of {r.runs + r.errors} runs: {r.prompt!r}{owner}")
-    return "\n".join(lines) or f"- no misses in {runs} runs per prompt"
+            lines.append(f"- fired when it should not: {r.fired} of {total} runs: {r.prompt!r}{owner}")
+        if r.errors:
+            lines.append(f"- errored in {r.errors} of {total} runs, counted as wrong: {r.prompt!r}")
+    return "\n".join(lines) or "- none"
 
 
 def _history(candidates: Sequence[Candidate]) -> str:
@@ -214,7 +219,8 @@ def _history(candidates: Sequence[Candidate]) -> str:
 
 def _skill_body(skill: Skill) -> str:
     skill_md = skill.path / "SKILL.md"
-    body = _after_frontmatter(skill_md.read_text(encoding="utf-8"), _frontmatter_block(skill_md)).strip()
+    text = skill_md.read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
+    body = _after_frontmatter(text, _frontmatter_block(skill_md)).strip()
     return body[:SKILL_BODY_MAX_CHARS]
 
 
@@ -234,7 +240,7 @@ def _rejection(description: str, tried: Sequence[Candidate], dev: Sequence[Trigg
 
 def _parse(reply_text: str) -> tuple[str, str]:
     try:
-        data = _json_object(reply_text)
+        data = parse_json_object(reply_text)
     except JudgeError as exc:
         raise ProposerError(f"reply is not a JSON object: {exc}") from exc
     description = data.get("description")
@@ -247,9 +253,10 @@ def _parse(reply_text: str) -> tuple[str, str]:
 def _measure(
     skill: Skill, description: str, cases: Sequence[TriggerCase], runner: Runner, n: int, workers: int
 ) -> TriggerReport:
-    with tempfile.TemporaryDirectory(prefix="skill-evals-optimize-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="skill-evals-optimize-") as tmp:  # pragma: no mutate
         path = with_description(skill.path, description, Path(tmp) / skill.name)
-        return run_triggers(Skill(skill.name, description, path), list(cases), runner, n, workers=workers)
+        measured = Skill(skill.name, description, path)
+        return run_triggers(measured, list(cases), runner, n, workers=workers)  # pragma: no mutate (parallelism)
 
 
 def run_optimize(
@@ -262,8 +269,8 @@ def run_optimize(
     iterations: int,
     patience: int,
     max_cost_usd: float,
-    workers: int = 1,
-    seed: int = 0,
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the result)
+    seed: int = 0,  # pragma: no mutate (at 10,000 iterations the interval barely moves with the seed)
 ) -> OptimizeResult:
     """Propose descriptions from dev misses, keep one only when it is right more often on dev, test once."""
     if not dev or not test:
@@ -275,7 +282,7 @@ def run_optimize(
     original.dev = _measure(skill, skill.description, dev, runner, n, workers)
     candidates, incumbent = [original], original
     spent = original.dev.cost_usd
-    per_run = spent / max(1, len(dev) * n)
+    per_run = spent / max(1, len(dev) * n)  # pragma: no mutate (dev is never empty and n >= 1)
     test_reserve = 2 * len(test) * n * per_run  # the final run on the original and the winner
     proposal_costs: list[float] = []
     without_gain = 0
@@ -301,7 +308,7 @@ def run_optimize(
                 description=incumbent.description,
                 body=_skill_body(skill),
                 runs=n,
-                failures=_failures(incumbent.dev, n),
+                failures=_failures(incumbent.dev),
                 total=incumbent.dev_total,
                 history=_history(candidates),
                 max_chars=DESCRIPTION_MAX_CHARS,

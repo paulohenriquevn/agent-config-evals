@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `optimize` tells the proposer about dev prompts whose runs errored. Those runs count as wrong, and a prompt that should not fire and only errored used to leave the proposer with nothing to fix.
+
+### Changed
+
+- Judge and proposer errors about an unreadable reply say "the reply" instead of "judge reply", since the proposer uses the same parser.
+
 ## [0.6.1] - 2026-12-02
 
 ### Fixed
