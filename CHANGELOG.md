@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- `--claude-bin` has a help line, like every other option. (#43)
 - Judge and proposer errors about an unreadable reply say "the reply" instead of "judge reply", since the proposer uses the same parser. (#40)
 
 ### Fixed
