@@ -1,3 +1,3 @@
 """Create Claude Code skills with evals, and measure whether they trigger and whether they help."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
