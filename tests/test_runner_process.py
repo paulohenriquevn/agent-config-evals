@@ -93,8 +93,10 @@ def test_cli_version_call(monkeypatch: pytest.MonkeyPatch) -> None:
     spy = RunSpy(" 2.1.325 (Claude Code)\n")
     monkeypatch.setattr(runner_module.subprocess, "run", spy)
     assert cli_version("my-claude") == "2.1.325 (Claude Code)"
+    cli_version()
     assert spy.calls == [
-        (["my-claude", "--version"], {"capture_output": True, "text": True, "timeout": 30, "check": False})
+        (["my-claude", "--version"], {"capture_output": True, "text": True, "timeout": 30, "check": False}),
+        (["claude", "--version"], {"capture_output": True, "text": True, "timeout": 30, "check": False}),
     ]
 
 

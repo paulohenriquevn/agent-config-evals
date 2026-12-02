@@ -59,7 +59,7 @@ def new_skill(root: Path, name: str, description: str) -> Path:
     case_dir.mkdir(parents=True)
     title = name.replace("-", " ").capitalize()
     # A JSON string is a valid YAML double-quoted scalar, with backslashes and line breaks escaped.
-    quoted = json.dumps(description, ensure_ascii=False)
+    quoted = json.dumps(description, ensure_ascii=False)  # pragma: no mutate (None is just as falsy)
     (skill_dir / "SKILL.md").write_text(
         SKILL_TEMPLATE.format(name=name, description=quoted, title=title),
         encoding="utf-8",  # pragma: no mutate (the default is UTF-8 on the hosts we test)

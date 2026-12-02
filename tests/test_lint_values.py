@@ -52,6 +52,8 @@ def test_terms_shorter_than_three_letters_are_ignored() -> None:
 def test_similarity_is_the_cosine_of_term_counts() -> None:
     # alpha=2, beta=1 against alpha=1, gamma=1: dot 2, norms sqrt(5) and sqrt(2).
     assert similarity("alpha alpha beta", "alpha gamma") == pytest.approx(2 / math.sqrt(10))
+    # alpha=2, beta=1 against alpha=3, gamma=1: dot 6, norms sqrt(5) and sqrt(10).
+    assert similarity("alpha alpha beta", "alpha alpha alpha gamma") == pytest.approx(6 / math.sqrt(50))
 
 
 def skill(name: str, description: str, path: str = "") -> Skill:
@@ -92,7 +94,7 @@ def test_budget_is_inclusive() -> None:
 
 def test_overlap_threshold_is_inclusive_and_lists_eight_shared_terms() -> None:
     shared = "alpha bravo charlie delta echoes foxtrot golfer hotel india"
-    a, b = skill("a", shared + " juliet"), skill("b", shared + " kilos")
+    a, b = skill("a", "aardvark " + shared), skill("b", "abacus " + shared)
     score = similarity(a.description, b.description)
     assert lint([a, b], overlap=score) == [
         LintIssue(
