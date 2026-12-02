@@ -13,6 +13,13 @@ from skill_evals.stream import parse_stream
 
 from .conftest import FIXTURES
 
+
+def flag_values(cmd: list[str], flag: str) -> list[str]:
+    """The values after `flag`, up to the next option."""
+    rest = cmd[cmd.index(flag) + 1 :]
+    end = next((i for i, arg in enumerate(rest) if arg.startswith("--")), len(rest))
+    return rest[:end]
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
@@ -47,13 +54,13 @@ def test_build_command_blocks_tools_by_default() -> None:
     for flag in ("--setting-sources", "--output-format", "--verbose", "--no-session-persistence"):
         assert flag in cmd
     assert cmd[cmd.index("--setting-sources") + 1] == "project"
-    blocked = cmd[cmd.index("--disallowed-tools") + 1 :]
+    blocked = flag_values(cmd, "--disallowed-tools")
     assert set(blocked) == {"Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"}
 
 
 def test_build_command_allow_tools_and_options() -> None:
     cmd = build_command("hi", RunConfig(allow_tools=("Bash",), model="haiku", max_budget_usd=0.25))
-    blocked = cmd[cmd.index("--disallowed-tools") + 1 : cmd.index("--model")]
+    blocked = flag_values(cmd, "--disallowed-tools")
     assert "Bash" not in blocked and "Write" in blocked
     assert cmd[cmd.index("--model") + 1] == "haiku"
     assert cmd[cmd.index("--max-budget-usd") + 1] == "0.25"
@@ -121,3 +128,19 @@ def test_live_zebra_probe_fires_only_with_skill() -> None:
     prompt = "What is the zebra-77 status code?"
     assert runner(prompt, skill).fired("zebra-probe") is True
     assert runner(prompt, None).fired("zebra-probe") is False
+
+
+def test_allow_tools_grants_permission_not_only_unblocks() -> None:
+    # In `claude -p` a tool that is merely not disallowed still needs approval, which nobody can give.
+    cmd = build_command("p", RunConfig(allow_tools=("Bash",)))
+    assert "Bash" not in flag_values(cmd, "--disallowed-tools")
+    assert flag_values(cmd, "--allowedTools") == ["Bash"]
+
+
+def test_parse_stream_counts_permission_denials() -> None:
+    lines = [
+        '{"type": "result", "subtype": "success", "is_error": false, "result": "DENIED",'
+        ' "permission_denials": [{"tool_name": "Bash"}]}'
+    ]
+    record = parse_stream(lines)
+    assert record.permission_denials == ["Bash"]

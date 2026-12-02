@@ -136,7 +136,9 @@ cost $0.0237
 - the pass-rate difference with a percentile bootstrap interval (`--seed` makes it reproducible) and a verdict: `helps` when the whole interval is above zero, `hurts` when it is below, `no clear difference` otherwise. A skill whose baseline already passes shows up here as no clear difference;
 - for cases with `preference`, a blind pairwise judgement. The judge sees the two answers as A and B without knowing which used the skill, and every pair is judged twice with the positions swapped. A win counts only when it survives the swap; a verdict that flips with the order counts as a tie.
 
-With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill.
+With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill, and `--baseline <dir>` compares against another version of the same skill, which is how you check that an edit helped.
+
+A case that needs a project to work on ships it in `files/` next to `case.yaml`; the directory is copied into each run's working directory before the prompt.
 
 ## Check the judge against people
 
@@ -180,7 +182,7 @@ preference     status-code: win rate 0% -> 100%  (+100%)
 
 ## Safety and cost
 
-Every run uses your Claude Code login and spends your usage or credit. Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch are blocked by default, because without that the agent can read and run things outside the temporary directory. `--allow-tools Bash` unblocks one when a skill needs it. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
+Every run uses your Claude Code login and spends your usage or credit. Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch are blocked by default, because without that the agent can read and run things outside the temporary directory. `--allow-tools Bash` unblocks one and grants it permission when a skill needs it; in print mode a tool that is only unblocked still gets denied. `compare` warns when a run had a tool call denied. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
 `--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
 

@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- A case can ship a `files/` directory, copied into the run's working directory (#8).
+- `compare --baseline <dir>` compares against another version of the same skill instead of no skill (#8).
+
+### Fixed
+
+- `--allow-tools` now grants the tool with `--allowedTools`; before, print mode still denied it and `compare` measured runs that could not use it. Reports count runs with a denied tool call (#7).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
