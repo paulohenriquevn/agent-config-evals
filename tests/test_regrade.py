@@ -10,6 +10,7 @@ import yaml
 from skill_evals.cli import main
 from skill_evals.evals import RegradeError, run_compare, run_regrade
 from skill_evals.receipt import build_meta
+from skill_evals.scaffold import new_skill
 from skill_evals.spec import Skill, load_cases, load_skill
 from skill_evals.stream import RunRecord
 
@@ -208,3 +209,27 @@ def test_regrade_of_a_regrade_keeps_the_original_agent_cost(skill_dir: Path, tmp
         == 3
     )
     assert _regraded(out)["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(1.0)
+
+
+def test_regrade_refuses_arms_with_different_runs_per_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from .test_cli_end_to_end import CASE, FAKE, report
+
+    monkeypatch.delenv("FAKE_CLAUDE_LOG", raising=False)
+    skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
+    (skill / "evals" / "cases" / "example" / "case.yaml").write_text(CASE)
+    out = tmp_path / "runs"
+    assert main(["compare", str(skill), "-n", "2", "--claude-bin", FAKE, "--out", str(out)]) == 0
+    source, data = report(out, "compare")
+    data["without_skill"]["runs"] = data["without_skill"]["runs"][:1]
+    source.write_text(json.dumps(data))
+    capsys.readouterr()
+
+    code = main(["regrade", str(source), str(skill), "--claude-bin", FAKE, "--out", str(out)])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        f"error: cannot regrade {source}: the arms have a different number of runs for: example (2 against 1); "
+        "the report is incomplete\n"
+    )

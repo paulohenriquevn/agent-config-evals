@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - `optimize` tells the proposer about dev prompts whose runs errored. Those runs count as wrong, and a prompt that should not fire and only errored used to leave the proposer with nothing to fix. (#40)
 - `new` keeps backslashes and line breaks in `--description`. A Windows path such as `C:\temp\new` used to come back from `SKILL.md` with a tab and a line break in it. (#39)
+- `regrade` stops with exit code 2 and says which cases are short when the two arms of a report hold a different number of runs per case. It used to crash with a `ValueError`. (#41)
 
 ## [0.6.1] - 2026-12-02
 

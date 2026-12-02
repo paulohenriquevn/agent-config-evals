@@ -472,6 +472,19 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
     missing = [name for name in names if name not in current]
     if missing:
         raise RegradeError(f"cases in the report but not in the suite: {', '.join(missing)}")
+    with_arm, without_arm = arms
+    if with_arm and without_arm:
+        # The pairwise judge compares run i of one arm with run i of the other, so the counts must match.
+        counts = [Counter(run["case"] for run in arm.get("runs", [])) for arm in (with_arm, without_arm)]
+        uneven = [
+            f"{name} ({counts[0][name]} against {counts[1][name]})"
+            for name in names
+            if counts[0][name] != counts[1][name]
+        ]
+        if uneven:
+            raise RegradeError(
+                f"the arms have a different number of runs for: {', '.join(uneven)}; the report is incomplete"
+            )
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
