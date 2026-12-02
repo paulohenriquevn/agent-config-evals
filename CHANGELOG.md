@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Added
 
 - `skill-evals optimize <skill> --max-cost-usd X` proposes descriptions from the misses on the dev trigger prompts, keeps one only when it makes more correct fire decisions on dev, and checks the winner once against the original on the test prompts, which the proposer never sees. It stops at an iteration limit, a patience limit, a required cost cap or a perfect dev score, and writes the winner next to the report without touching the skill (#29).
@@ -76,7 +78,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
