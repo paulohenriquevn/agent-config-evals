@@ -170,6 +170,14 @@ def cmd_compare(args: argparse.Namespace) -> int:
         if baseline_skill.name != skill.name:
             print(f"error: --baseline is skill {baseline_skill.name!r}, expected {skill.name!r}", file=sys.stderr)
             return EXIT_USAGE
+        if tree_hash(baseline_skill.path, include_evals=False) == tree_hash(skill.path, include_evals=False):
+            print(
+                f"error: --baseline {args.baseline} has the same files as the skill under test "
+                f"(resolves to {baseline_skill.path.resolve()}); materialize the old version, "
+                "for example with git archive",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
     judge_runner = _judge_runner(args)
