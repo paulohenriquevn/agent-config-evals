@@ -29,6 +29,11 @@ prompt: "TODO: a realistic task for the skill"
 checks:
   - not_contains: "TODO"
   - rubric: "TODO: what a good answer does, in one or two sentences a reviewer can judge"
+# Answers you know, so `validate` can test the checks without a model:
+# known_good: "a correct answer; it must pass every check above except rubrics"
+# known_bad:
+#   - "a plausible wrong answer; a check must reject it"
+# split: test   # hold this case back from development; run it with `compare --split test`
 """
 
 

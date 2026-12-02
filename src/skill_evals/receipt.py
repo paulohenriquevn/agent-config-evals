@@ -11,6 +11,14 @@ from . import __version__
 from .stream import RunRecord
 
 
+def dir_hash(root: Path) -> str:
+    """sha256 over every file under `root`, by relative path and content."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
 def tree_hash(root: Path, include_evals: bool) -> str:
     """sha256 over relative paths and contents. `evals/` is in or out, never mixed with the skill."""
     digest = hashlib.sha256()
@@ -50,7 +58,18 @@ class DiffError(Exception):
     """The two reports cannot be compared."""
 
 
-_META_KEYS = ("claude_cli", "models", "skill_sha256", "baseline_skill_sha256", "evals_sha256", "neighbours", "n")
+_META_KEYS = (
+    "claude_cli",
+    "models",
+    "judge_model",
+    "skill_sha256",
+    "baseline_skill_sha256",
+    "evals_sha256",
+    "neighbours",
+    "n",
+    "split",
+    "test_set_sha256",
+)
 
 
 def _pct(v: float | None) -> str:

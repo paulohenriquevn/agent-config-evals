@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -12,27 +13,94 @@ from . import __version__
 import yaml
 
 from .checks import ClaudeJudge, ClaudePairJudge
-from .evals import CalibrationReport, CompareReport, LabeledAnswer, TriggerReport, run_calibration, run_compare, run_triggers
+from .evals import (
+    CalibrationReport,
+    CompareReport,
+    LabeledAnswer,
+    RegradeError,
+    TriggerReport,
+    case_fingerprint,
+    run_calibration,
+    run_compare,
+    run_regrade,
+    run_triggers,
+)
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .spec import Skill, SpecError, load_cases, load_skill, load_triggers, read_skill_definition, validate
+from .spec import (
+    Skill,
+    SpecError,
+    known_answer_coverage,
+    load_cases,
+    load_skill,
+    load_triggers,
+    read_skill_definition,
+    validate,
+)
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
+# compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
+EXIT_INCONCLUSIVE, EXIT_WORSE, EXIT_INFRASTRUCTURE = 3, 4, 5
+
+
+def compare_exit_code(report: CompareReport) -> int:
+    """0 helps, 3 no clear difference, 4 hurts, 5 an arm where no run could be graded."""
+    if report.without_skill is None:
+        return EXIT_OK
+    for arm in (report.with_skill, report.without_skill):
+        if arm.results and all(r.is_error for r in arm.results):
+            return EXIT_INFRASTRUCTURE
+    return {"helps": EXIT_OK, "hurts": EXIT_WORSE}.get(report.verdict, EXIT_INCONCLUSIVE)
 
 
 def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
-def _write_report(out_dir: Path, command: str, data: dict[str, Any]) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
+    # Microseconds keep two reports of one second apart; exist_ok=False makes a collision loud, never an overwrite.
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
-    run_dir.mkdir(parents=True, exist_ok=True)
-    path = run_dir / f"{command}.json"
+    run_dir.mkdir(parents=True, exist_ok=False)
+    path = run_dir / f"{report_name or command}.json"
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return path
+
+
+def _in_split(items: list[Any], split: str) -> list[Any]:
+    return [item for item in items if split == "all" or item.split == split]
+
+
+def _test_set_hash(prompts: list[tuple[str, str | None]]) -> str | None:
+    """Identity of the test set: the prompts (and files) the agent sees. Editing checks or dev items keeps it."""
+    if not prompts:
+        return None
+    return hashlib.sha256(json.dumps(sorted(prompts), separators=(",", ":")).encode()).hexdigest()
+
+
+def _record_test_exposure(meta: dict[str, Any], out_dir: Path, command: str, skill: str, test_set: str | None) -> None:
+    """Count the earlier reports in `out_dir` that already showed results on this test set."""
+    meta["test_set_sha256"] = test_set
+    meta["test_exposures_before"] = None
+    if test_set is None:
+        return
+    earlier = 0
+    for path in out_dir.glob(f"*/{command}.json") if out_dir.is_dir() else []:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if data.get("skill") == skill and (data.get("meta") or {}).get("test_set_sha256") == test_set:
+            earlier += 1
+    meta["test_exposures_before"] = earlier
+    if earlier:
+        print(
+            f"warning: {earlier} earlier report(s) in {out_dir} already showed results on this test set; "
+            "each look makes it less independent of the choices made after it",
+            file=sys.stderr,
+        )
 
 
 def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
@@ -75,6 +143,16 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if issues:
         print(f"{len(issues)} problem(s)", file=sys.stderr)
         return EXIT_INVALID
+    coverage = known_answer_coverage(load_cases(Path(args.skill)))
+    print(
+        f"known answers: {coverage.with_known_good} of {coverage.cases} case(s) have known_good; "
+        f"{coverage.known_bad_rejected_offline} known_bad answer(s) checked offline"
+    )
+    if coverage.known_bad_left_to_rubric:
+        print(
+            f"note: {coverage.known_bad_left_to_rubric} known_bad answer(s) pass every offline check and rely on a "
+            "rubric; validate cannot run a judge, so grade them with `skill-evals calibrate`"
+        )
     print("ok")
     return EXIT_OK
 
@@ -113,14 +191,21 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
+    triggers = _in_split(load_triggers(skill.path), args.split)
+    if not triggers:
+        print(f"error: no trigger prompts in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
-    report = run_triggers(skill, load_triggers(skill.path), runner, args.n, workers=args.jobs)
+    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs)
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
         "triggers", skill.path, report.records, cli_version(args.claude_bin), args.n, neighbours=[s.name for s in neighbours]
     )
+    data["meta"]["split"] = args.split
+    test_set = _test_set_hash([(t.prompt, None) for t in triggers if t.split == "test"])
+    _record_test_exposure(data["meta"], Path(args.out), "triggers", skill.name, test_set)
     print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
     return EXIT_OK
 
@@ -179,12 +264,16 @@ def cmd_compare(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
+    cases = _in_split(load_cases(skill.path), args.split)
+    if not cases:
+        print(f"error: no cases in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
     judge_runner = _judge_runner(args)
     report = run_compare(
         skill,
-        load_cases(skill.path),
+        cases,
         runner,
         ClaudeJudge(judge_runner),
         args.n,
@@ -207,10 +296,87 @@ def cmd_compare(args: argparse.Namespace) -> int:
         seed=args.seed,
         neighbours=[s.name for s in neighbours],
     )
+    data["meta"]["judge_model"] = args.model
+    data["meta"]["split"] = args.split
+    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(cases))
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
-    return EXIT_OK
+    return _report_exit(report)
+
+
+def _case_test_set(cases: list[Any]) -> str | None:
+    fingerprints = [case_fingerprint(case) for case in cases if case.split == "test"]
+    return _test_set_hash([(f["prompt_sha256"], f["files_sha256"]) for f in fingerprints])
+
+
+def cmd_regrade(args: argparse.Namespace) -> int:
+    try:
+        source = _load_json(args.report)
+        skill = load_skill(Path(args.skill))
+    except DiffError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    source_meta = source.get("meta") or {}
+    if source_meta.get("command") != "compare":
+        print(f"error: {args.report} is not a compare report", file=sys.stderr)
+        return EXIT_USAGE
+    if source.get("skill") != skill.name:
+        print(f"error: {args.report} is a report of skill {source.get('skill')!r}, not {skill.name!r}", file=sys.stderr)
+        return EXIT_USAGE
+    evals_now = tree_hash(skill.path, include_evals=True)
+    judge_runner = _judge_runner(args)
+    try:
+        report = run_regrade(
+            source,
+            load_cases(skill.path),
+            ClaudeJudge(judge_runner),
+            pair_judge=ClaudePairJudge(judge_runner),
+            workers=args.jobs,
+            trust_same_evals=source_meta.get("evals_sha256") == evals_now,
+        )
+    except RegradeError as exc:
+        print(f"error: cannot regrade {args.report}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print_compare(report)
+    print(f"answers reused from {args.report}; the cost above is the judges only")
+    data = report.to_dict()
+    source_bytes = Path(args.report).read_bytes()
+    data["meta"] = {
+        **source_meta,
+        "skill_evals_version": __version__,
+        "evals_sha256": evals_now,
+        "judge_model": args.model,
+        "judge_cli": cli_version(args.claude_bin),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "regrade_of": {
+            "report": str(Path(args.report).resolve()),
+            "report_sha256": hashlib.sha256(source_bytes).hexdigest(),
+            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
+            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
+            or sum(
+                run.get("cost_usd") or 0.0
+                for arm in ("with_skill", "without_skill")
+                for run in (source.get(arm) or {}).get("runs", [])
+            ),
+        },
+    }
+    regraded_cases = [case for case in load_cases(skill.path) if case.name in report.case_fingerprints]
+    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(regraded_cases))
+    print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
+    return _report_exit(report)
+
+
+def _report_exit(report: CompareReport) -> int:
+    code = compare_exit_code(report)
+    if code == EXIT_INFRASTRUCTURE:
+        print("error: every run of an arm errored; see the report for the errors", file=sys.stderr)
+    elif code != EXIT_OK:
+        print(f"exit {code}: verdict {report.verdict}", file=sys.stderr)
+    return code
 
 
 def _load_json(path: str) -> dict[str, Any]:
@@ -314,6 +480,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     def run_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("skill")
+        p.add_argument(
+            "--split",
+            choices=("dev", "test", "all"),
+            default="dev",
+            help="which prompts or cases to run: dev (default), the held-back test set, or all",
+        )
         p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
         claude_options(p)
         p.add_argument(
@@ -346,6 +518,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
+    p.add_argument("report", help="compare.json written by compare or regrade")
+    p.add_argument("skill", help="the skill directory whose current checks and judges grade the answers")
+    claude_options(p)
+    p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_regrade)
 
     p = sub.add_parser("diff", help="compare two reports of the same command")
     p.add_argument("old")

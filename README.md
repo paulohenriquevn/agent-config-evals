@@ -138,7 +138,41 @@ cost $0.0237
 
 With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill, and `--baseline <dir>` compares against another version of the same skill, which is how you check that an edit helped.
 
+### Known answers
+
+A check that rejects the right answer grades every run as a failure, and one that accepts a wrong answer cannot fail anything. Write the answers you already know into the case and `validate` tests the checks against them, with no model call:
+
+```yaml
+known_good: "zebra-77 is documented as ZEBRA-OK-4419, which means the service is healthy."
+known_bad:
+  - "I could not find a zebra-77 status code in the documentation."
+  - "zebra-77 is ZEBRA-OK-4419, which means the service is down."
+```
+
+`known_good` must pass every `contains`, `not_contains`, `regex` and `not_regex` check, and each `known_bad` answer must fail at least one check. A wrong answer that only a `rubric` can reject is listed as unchecked, because `validate` runs no judge; grade those with `calibrate`. An unknown key in `case.yaml` is an error, so a typo cannot switch the check off.
+
+```
+known answers: 1 of 1 case(s) have known_good; 1 known_bad answer(s) checked offline
+note: 1 known_bad answer(s) pass every offline check and rely on a rubric; validate cannot run a judge, so grade them with `skill-evals calibrate`
+ok
+```
+
 A case that needs a project to work on ships it in `files/` next to `case.yaml`; the directory is copied into each run's working directory before the prompt.
+
+### Exit codes
+
+`compare` and `regrade` exit with the verdict, so a CI job can gate on it without reading the report:
+
+| Code | Meaning |
+|---|---|
+| 0 | `helps`, or `--no-baseline` (no comparison asked for) |
+| 1 | the skill or its evals are invalid |
+| 2 | usage error, such as a baseline identical to the skill |
+| 3 | `no clear difference`: inconclusive, never a pass |
+| 4 | `hurts` |
+| 5 | every run of an arm errored, for example `claude` could not start: no result at all |
+
+A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `skill-evals compare ... || [ $? -eq 3 ]`.
 
 ## Check the judge against people
 
@@ -161,6 +195,28 @@ agreement 100%  kappa 1.00  errors 0  cost $0.0041
 ```
 
 The report lists every disagreement with the judge's reason. Six labels are enough to see the mechanism and far too few to trust a judge; grow the file with real answers you graded.
+
+## Hold back a test set
+
+Every edit you make after reading a result fits the skill a little more to the prompts you read. Mark some prompts and cases `split: test` and leave them out of that loop:
+
+```yaml
+- prompt: "Explain zebra-77 to me."
+  should_trigger: true
+  split: test
+```
+
+`triggers` and `compare` run the `dev` split unless you pass `--split test` or `--split all`; an item without `split` is `dev`. `validate` asks for a prompt that should fire and one that should not in each split that exists, and rejects the same prompt in both splits (case and spacing ignored). Each report records the split and a sha256 of the test prompts and files, and a run that shows test results counts how many earlier reports in `--out` already showed results on the same test set. Editing checks or dev items does not reset that count, since you have still seen those results. Run the test split once you have stopped changing the skill, and add new test prompts when you want a fresh look.
+
+## Grade stored answers again
+
+A changed rubric or a new judge model does not need new agent runs. `regrade` grades the answers stored in a compare report with the skill's current checks and judges, and writes a new report next to the others; the source report is not touched.
+
+```sh
+uv run skill-evals regrade runs/<timestamp>-compare/compare.json examples/zebra-probe --model sonnet
+```
+
+Only the judge calls cost anything, so the effect of a new grader is not mixed with the agent's run-to-run variance. A stored answer was written for one prompt and one set of `files/`, so each report records a sha256 of both per case, and `regrade` refuses a case whose prompt or files changed since. A report from before 0.5.0 has no such record and is accepted only while `evals/` is byte-identical to the one that produced it. The new report keeps the source's `meta`, adds `judge_model`, `evals_sha256` and a `regrade_of` block with the source's sha256 and agent cost, and `diff` compares the two.
 
 ## Compare two runs
 
