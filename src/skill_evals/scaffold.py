@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from .spec import SKILL_NAME_MAX_LENGTH, is_valid_skill_name
@@ -57,9 +58,10 @@ def new_skill(root: Path, name: str, description: str) -> Path:
     case_dir = skill_dir / "evals" / "cases" / "example"
     case_dir.mkdir(parents=True)
     title = name.replace("-", " ").capitalize()
-    quoted = description.replace('"', '\\"')
+    # A JSON string is a valid YAML double-quoted scalar, with backslashes and line breaks escaped.
+    quoted = json.dumps(description, ensure_ascii=False)
     (skill_dir / "SKILL.md").write_text(
-        SKILL_TEMPLATE.format(name=name, description=f'"{quoted}"', title=title), encoding="utf-8"
+        SKILL_TEMPLATE.format(name=name, description=quoted, title=title), encoding="utf-8"
     )
     (skill_dir / "evals" / "triggers.yaml").write_text(TRIGGERS_TEMPLATE, encoding="utf-8")
     (case_dir / "case.yaml").write_text(CASE_TEMPLATE, encoding="utf-8")

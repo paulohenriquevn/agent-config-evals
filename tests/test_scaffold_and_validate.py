@@ -162,3 +162,21 @@ def test_validate_summarizes_known_answer_coverage(skill_dir: Path, capsys: pyte
     assert main(["validate", str(skill_dir)]) == 0
     out = capsys.readouterr().out
     assert "known answers: 1 of 2 case(s) have known_good; 1 known_bad answer(s) checked offline" in out
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        r"Use for paths like C:\temp\new files",
+        "Use for tab\\t and backslash \\ text",
+        'Use when the user says "ship it"',
+        "Use for line one\nand line two",
+        "Use para revisão de código",
+    ],
+)
+def test_new_keeps_the_description_exactly(tmp_path: Path, description: str) -> None:
+    assert main(["new", "demo", "--description", description, "--dir", str(tmp_path)]) == 0
+    text = (tmp_path / "demo" / "SKILL.md").read_text(encoding="utf-8")
+    frontmatter = yaml.safe_load(text.split("---")[1])
+    assert frontmatter["description"] == description
+    assert read_frontmatter(tmp_path / "demo" / "SKILL.md")["description"] == description
