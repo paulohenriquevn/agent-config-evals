@@ -20,7 +20,7 @@ from .conftest import FakeRunner
 def _set_case(skill_dir: Path, **fields: object) -> None:
     case = {"prompt": "What is the zebra-77 code?", "checks": [{"contains": "ZEBRA-OK-4419"}]}
     case.update(fields)
-    (skill_dir / "evals" / "cases" / "example" / "case.yaml").write_text(yaml.safe_dump(case))
+    (skill_dir / "evals" / "cases" / "example" / "outcome.yaml").write_text(yaml.safe_dump(case))
 
 
 def _source_report(skill_dir: Path, tmp_path: Path, answers: dict[str | None, RunRecord]) -> Path:
@@ -218,7 +218,7 @@ def test_regrade_refuses_arms_with_different_runs_per_case(
 
     monkeypatch.delenv("FAKE_CLAUDE_LOG", raising=False)
     skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
-    (skill / "evals" / "cases" / "example" / "case.yaml").write_text(CASE)
+    (skill / "evals" / "cases" / "example" / "outcome.yaml").write_text(CASE)
     out = tmp_path / "runs"
     assert main(["compare", str(skill), "-n", "2", "--claude-bin", FAKE, "--out", str(out)]) == 0
     source, data = report(out, "compare")

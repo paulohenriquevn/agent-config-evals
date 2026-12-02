@@ -44,7 +44,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "log.jsonl"))
     skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
     (skill / "evals" / "triggers.yaml").write_text(TRIGGERS)
-    (skill / "evals" / "cases" / "example" / "case.yaml").write_text(CASE)
+    (skill / "evals" / "cases" / "example" / "outcome.yaml").write_text(CASE)
     new_skill(tmp_path, "helper", "Use when formatting tables.")
     return tmp_path
 
@@ -431,3 +431,37 @@ def test_a_description_with_an_unquoted_colon_is_measured_like_claude_code_reads
     assert code == 0
     _, data = report(out, "triggers")
     assert (data["skill"], data["recall"], data["precision"]) == ("demo", 1.0, 1.0)
+
+
+def test_new_skills_keep_their_cases_out_of_the_claude_plugin_eval_glob(tmp_path: Path) -> None:
+    skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
+    assert sorted(p.relative_to(skill).as_posix() for p in skill.rglob("*.yaml")) == [
+        "evals/cases/example/outcome.yaml",
+        "evals/triggers.yaml",
+    ]
+
+
+def test_a_case_yaml_still_loads_with_a_deprecation_warning(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    legacy = work / "demo" / "evals" / "cases" / "legacy"
+    legacy.mkdir()
+    (legacy / "case.yaml").write_text(CASE)
+
+    code, stdout, stderr = run(capsys, "validate", str(work / "demo"))
+    assert (code, stdout.splitlines()[0]) == (
+        0,
+        "known answers: 0 of 2 case(s) have known_good; 0 known_bad answer(s) checked offline",
+    )
+    expected = (
+        f"warning: {legacy / 'case.yaml'}: rename it to outcome.yaml; claude plugin eval reads every "
+        "case.yaml under evals/ as its own case, and skill-evals stops reading case.yaml in 0.8.0"
+    )
+    assert stderr.splitlines() == [expected]
+
+
+def test_a_case_with_both_file_names_is_an_error(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    case_dir = work / "demo" / "evals" / "cases" / "example"
+    (case_dir / "case.yaml").write_text(CASE)
+
+    code, stdout, _ = run(capsys, "validate", str(work / "demo"))
+    assert code == 1
+    assert stdout.splitlines() == [f"{case_dir}: case: has both outcome.yaml and case.yaml; keep outcome.yaml"]

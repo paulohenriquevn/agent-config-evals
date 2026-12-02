@@ -29,8 +29,10 @@ release-notes/
   SKILL.md                         # name and description in the frontmatter
   evals/
     triggers.yaml                  # prompts that should fire the skill, and close ones that should not
-    cases/example/case.yaml        # a task plus checks on the final answer
+    cases/example/outcome.yaml     # a task plus checks on the final answer
 ```
+
+The case file is `outcome.yaml` so a skill can also hold a `claude plugin eval` suite, which reads every `case.yaml` under `evals/`. skill-evals still reads a `case.yaml` and warns about it, until 0.8.0.
 
 Replace the TODOs, then check the files:
 
@@ -149,7 +151,7 @@ known_bad:
   - "zebra-77 is ZEBRA-OK-4419, which means the service is down."
 ```
 
-`known_good` must pass every `contains`, `not_contains`, `regex` and `not_regex` check, and each `known_bad` answer must fail at least one check. A wrong answer that only a `rubric` can reject is listed as unchecked, because `validate` runs no judge; grade those with `calibrate`. An unknown key in `case.yaml` is an error, so a typo cannot switch the check off.
+`known_good` must pass every `contains`, `not_contains`, `regex` and `not_regex` check, and each `known_bad` answer must fail at least one check. A wrong answer that only a `rubric` can reject is listed as unchecked, because `validate` runs no judge; grade those with `calibrate`. An unknown key in `outcome.yaml` is an error, so a typo cannot switch the check off.
 
 ```
 known answers: 1 of 1 case(s) have known_good; 1 known_bad answer(s) checked offline
@@ -157,7 +159,7 @@ note: 1 known_bad answer(s) pass every offline check and rely on a rubric; valid
 ok
 ```
 
-A case that needs a project to work on ships it in `files/` next to `case.yaml`; the directory is copied into each run's working directory before the prompt.
+A case that needs a project to work on ships it in `files/` next to `outcome.yaml`; the directory is copied into each run's working directory before the prompt.
 
 ### Exit codes
 

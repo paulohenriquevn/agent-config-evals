@@ -24,7 +24,7 @@ def _report(skill: Skill, with_text: str, without_text: str, n: int = 10, **kwar
 @pytest.fixture
 def zebra(skill_dir: Path) -> Skill:
     case = {"prompt": "What is the zebra-77 code?", "checks": [{"contains": "ZEBRA-OK-4419"}]}
-    (skill_dir / "evals" / "cases" / "example" / "case.yaml").write_text(yaml.safe_dump(case))
+    (skill_dir / "evals" / "cases" / "example" / "outcome.yaml").write_text(yaml.safe_dump(case))
     return load_skill(skill_dir)
 
 
