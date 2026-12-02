@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .spec import SKILL_NAME_MAX_LENGTH, is_valid_skill_name
+from .spec import CASE_FILE, SKILL_NAME_MAX_LENGTH, is_valid_skill_name
 
 SKILL_TEMPLATE = """---
 name: {name}
@@ -65,5 +65,5 @@ def new_skill(root: Path, name: str, description: str) -> Path:
         encoding="utf-8",  # pragma: no mutate (the default is UTF-8 on the hosts we test)
     )
     (skill_dir / "evals" / "triggers.yaml").write_text(TRIGGERS_TEMPLATE, encoding="utf-8")  # pragma: no mutate (ASCII)
-    (case_dir / "case.yaml").write_text(CASE_TEMPLATE, encoding="utf-8")  # pragma: no mutate (ASCII)
+    (case_dir / CASE_FILE).write_text(CASE_TEMPLATE, encoding="utf-8")  # pragma: no mutate (ASCII)
     return skill_dir

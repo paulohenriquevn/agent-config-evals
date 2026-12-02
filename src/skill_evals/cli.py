@@ -41,6 +41,7 @@ from .spec import (
     SpecError,
     TriggerCase,
     known_answer_coverage,
+    legacy_case_files,
     load_cases,
     load_skill,
     load_triggers,
@@ -168,6 +169,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
     warning = strict_yaml_warning(Path(args.skill) / "SKILL.md")
     if warning:
         print(f"warning: {warning}", file=sys.stderr)
+    for legacy in legacy_case_files(Path(args.skill)):
+        print(
+            f"warning: {legacy}: rename it to outcome.yaml; claude plugin eval reads every case.yaml under evals/ "
+            "as its own case, and skill-evals stops reading case.yaml in 0.8.0",
+            file=sys.stderr,
+        )
     coverage = known_answer_coverage(load_cases(Path(args.skill)))
     print(
         f"known answers: {coverage.with_known_good} of {coverage.cases} case(s) have known_good; "

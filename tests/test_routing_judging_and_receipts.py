@@ -339,7 +339,7 @@ def test_reference_reaches_both_judges(skill: Skill) -> None:
 
 
 def test_case_reference_is_validated(skill_dir: Path) -> None:
-    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path = skill_dir / "evals" / "cases" / "example" / "outcome.yaml"
     path.write_text('prompt: p\nchecks: [{contains: x}]\nreference: ""\n')
     assert any(i.field == "reference" for i in validate(skill_dir))
 

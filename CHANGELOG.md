@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Outcome cases live in `evals/cases/<name>/outcome.yaml`, and `new` writes that name. `claude plugin eval` loads every `case.yaml` under `evals/` as its own case, so a skill with both suites reported each skill-evals case as a load error. (#48)
+
+### Deprecated
+
+- `case.yaml` as the outcome case file. It still loads, `validate` warns about each one, and 0.8.0 stops reading it. A case directory with both names is an error. (#48)
+
 ### Fixed
 
 - `validate`, `triggers`, `compare` and `optimize` accept a description with an unquoted `: `, which Claude Code loads and `lint` already reported only as a warning. `validate` prints the same warning on stderr and exits 0. (#46)
