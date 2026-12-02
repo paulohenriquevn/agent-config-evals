@@ -145,8 +145,8 @@ def test_compare_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> N
     path, data = report(out, "compare")
     assert (code, stderr) == (0, "")
     assert stdout.splitlines() == [
-        "  with_skill     pass 100% (2/2)  finished 100% (2/2)  pass^2 100%  errors 0  tokens in/out 10/5  1.0s",
-        "  without_skill  pass 0% (0/2)  finished 0% (0/2)  pass^2 0%  errors 0  tokens in/out 10/5  1.0s",
+        "  with_skill     pass 100% (2/2)  finished 100% (2/2)  pass^2 100%  errors 0  tokens in/out 10/5  1.1s",
+        "  without_skill  pass 0% (0/2)  finished 0% (0/2)  pass^2 0%  errors 0  tokens in/out 10/5  1.1s",
         "difference +100%  95% interval [+100%, +100%]  verdict: helps",
         "  preference example: with skill won 2, lost 0, tied 0  win rate 100%",
         "cost $0.1200",

@@ -604,7 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--model", default=None, help="model alias or id passed to claude")
         p.add_argument("--timeout", type=float, default=300.0, help="seconds per run (default: 300)")
         p.add_argument("--max-budget-usd", type=float, default=None, help="spending cap per claude run")
-        p.add_argument("--claude-bin", default="claude")
+        p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
         p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
     def run_options(p: argparse.ArgumentParser) -> None:

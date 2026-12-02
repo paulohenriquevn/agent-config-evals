@@ -4,9 +4,11 @@
 - `--version` prints a fixed version.
 - A rubric judge passes an answer that contains ZEBRA.
 - A pairwise judge prefers the answer that contains ZEBRA, and calls a tie otherwise.
-- The description proposer always proposes the same description.
+- The description proposer proposes $FAKE_CLAUDE_PROPOSAL, or a fixed description that mentions zebra.
 - An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
   and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
+- An agent run with the skill `helper` installed calls it when the prompt mentions "table".
+- An agent run whose prompt mentions "crash" ends with an error result.
 
 Every call appends its arguments and the skills installed in its working directory to $FAKE_CLAUDE_LOG.
 """
@@ -46,7 +48,11 @@ def main(argv: list[str]) -> int:
         a, b = "ZEBRA" in between(prompt, "answer_a"), "ZEBRA" in between(prompt, "answer_b")
         answer = json.dumps({"winner": "A" if a and not b else "B" if b and not a else "tie", "reason": "ZEBRA"})
     elif prompt.startswith("You improve the description"):
-        answer = json.dumps({"description": PROPOSED, "hypothesis": "name the zebra codes"})
+        proposal = os.environ.get("FAKE_CLAUDE_PROPOSAL", PROPOSED)
+        answer = json.dumps({"description": proposal, "hypothesis": "name the zebra codes"})
+    elif "crash" in prompt:
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+        return 0
     elif "demo" in installed and (
         "demo" in prompt or ("zebra" in prompt and "zebra" in (skills_dir / "demo" / "SKILL.md").read_text())
     ):
@@ -57,6 +63,14 @@ def main(argv: list[str]) -> int:
             }
         )
         answer = "ZEBRA-OK"
+    elif "helper" in installed and "table" in prompt:
+        events.append(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "helper"}}]},
+            }
+        )
+        answer = "a table"
     else:
         answer = "a plain answer"
     events.append(
@@ -67,7 +81,7 @@ def main(argv: list[str]) -> int:
             "result": answer,
             "total_cost_usd": 0.01,
             "num_turns": 1,
-            "duration_ms": 1000,
+            "duration_ms": 1050,
             "usage": {"input_tokens": 10, "output_tokens": 5},
         }
     )
