@@ -143,6 +143,14 @@ def read_frontmatter_lenient(skill_md: Path) -> tuple[dict[str, Any], str | None
     return _lenient_frontmatter(block), error
 
 
+def strict_yaml_warning(skill_md: Path) -> str | None:
+    """Why a strict YAML parser rejects a frontmatter that Claude Code reads, or None when it does not."""
+    _, strict_error = read_frontmatter_lenient(skill_md)
+    if strict_error is None:
+        return None
+    return f"{skill_md}: Claude Code reads it, strict YAML parsers do not ({strict_error}); quote the value"
+
+
 def read_frontmatter(skill_md: Path) -> dict[str, Any]:
     block = _frontmatter_block(skill_md)
     try:
@@ -168,10 +176,14 @@ def validate(skill_dir: Path) -> list[ValidationIssue]:
     if not skill_md.is_file():
         return [ValidationIssue(str(skill_md), "file", "SKILL.md not found")]
 
+    # Lenient, as Claude Code reads it: an unquoted ': ' in the description is a lint warning, not a reason
+    # to refuse a skill that loads.
     try:
-        meta = read_frontmatter(skill_md)
+        meta, strict_error = read_frontmatter_lenient(skill_md)
     except SpecError as exc:
         return [ValidationIssue(str(skill_md), "frontmatter", str(exc))]
+    if strict_error and not meta:
+        return [ValidationIssue(str(skill_md), "frontmatter", f"{skill_md}: {strict_error}")]
 
     name = meta.get("name")
     if not name:
@@ -392,7 +404,7 @@ def load_skill(skill_dir: Path) -> Skill:
     issues = validate(skill_dir)
     if issues:
         raise SpecError("invalid skill:\n" + "\n".join(f"  {issue}" for issue in issues))
-    meta = read_frontmatter(skill_dir / "SKILL.md")
+    meta, _ = read_frontmatter_lenient(skill_dir / "SKILL.md")
     return Skill(name=str(meta["name"]), description=str(meta["description"]), path=skill_dir)
 
 

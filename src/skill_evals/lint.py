@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from .spec import Skill, SpecError, read_frontmatter_lenient, read_skill_definition
+from .spec import Skill, SpecError, read_skill_definition, strict_yaml_warning
 
 # Limit from the Agent Skills specification for the description field.
 DESCRIPTION_MAX_CHARS = 1024
@@ -116,19 +116,12 @@ def find_skills(roots: list[Path]) -> tuple[list[Skill], list[LintIssue]]:
         for d in dirs:
             try:
                 skills.append(read_skill_definition(d))
-                _, strict_error = read_frontmatter_lenient(d / "SKILL.md")
+                warning = strict_yaml_warning(d / "SKILL.md")
             except SpecError as exc:
                 issues.append(LintIssue("error", "frontmatter", str(exc)))
                 continue
-            if strict_error:
-                issues.append(
-                    LintIssue(
-                        "warning",
-                        "frontmatter-yaml",
-                        f"{d / 'SKILL.md'}: Claude Code reads it, strict YAML parsers do not ({strict_error}); "
-                        "quote the value",
-                    )
-                )
+            if warning:
+                issues.append(LintIssue("warning", "frontmatter-yaml", warning))
     return skills, issues
 
 

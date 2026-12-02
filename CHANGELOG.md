@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `validate`, `triggers`, `compare` and `optimize` accept a description with an unquoted `: `, which Claude Code loads and `lint` already reported only as a warning. `validate` prints the same warning on stderr and exits 0. (#46)
+
 ## [0.6.2] - 2026-12-02
 
 ### Changed

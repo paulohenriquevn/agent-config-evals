@@ -45,6 +45,7 @@ from .spec import (
     load_skill,
     load_triggers,
     read_skill_definition,
+    strict_yaml_warning,
     validate,
 )
 
@@ -164,6 +165,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if issues:
         print(f"{len(issues)} problem(s)", file=sys.stderr)
         return EXIT_INVALID
+    warning = strict_yaml_warning(Path(args.skill) / "SKILL.md")
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
     coverage = known_answer_coverage(load_cases(Path(args.skill)))
     print(
         f"known answers: {coverage.with_known_good} of {coverage.cases} case(s) have known_good; "
