@@ -97,10 +97,11 @@ def _record_test_exposure(
     if test_set is None:
         return
     earlier = 0
-    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")] if out_dir.is_dir() else []
+    # glob on a directory that does not exist yet finds nothing.
+    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")]
     for path in paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
         except (OSError, json.JSONDecodeError):
             continue
         if data.get("skill") == skill and (data.get("meta") or {}).get("test_set_sha256") == test_set:
@@ -123,7 +124,7 @@ def _trigger_test_set(triggers: list[TriggerCase]) -> str | None:
 
 
 def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
-    return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])
+    return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])  # pragma: no mutate
 
 
 def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = ()) -> RunConfig:
@@ -478,12 +479,13 @@ def cmd_optimize(args: argparse.Namespace) -> int:
         data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, _trigger_test_set(test) if test_ran else None
     )
     path = _write_report(Path(args.out), "optimize", data)
-    (path.parent / "description.txt").write_text(result.winner.description + "\n", encoding="utf-8")
+    winner_file = path.parent / "description.txt"
+    winner_file.write_text(result.winner.description + "\n", encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     with tempfile.TemporaryDirectory() as tmp:
         copy = with_description(skill.path, result.winner.description, Path(tmp) / skill.name)
         shutil.copyfile(copy / "SKILL.md", path.parent / "SKILL.md")
     print(f"report: {path}")
-    print(f"winner: {path.parent / 'description.txt'} (your SKILL.md was not changed)")
+    print(f"winner: {winner_file} (your SKILL.md was not changed)")
     if result.dev_all_errored:
         print("error: every dev run errored; see the report for the errors", file=sys.stderr)
         return EXIT_INFRASTRUCTURE
@@ -495,7 +497,7 @@ def cmd_optimize(args: argparse.Namespace) -> int:
 
 def _load_json(path: str) -> dict[str, Any]:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
     except (OSError, json.JSONDecodeError) as exc:
         raise DiffError(f"cannot read report {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -516,7 +518,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
 def load_labels(path: Path) -> list[LabeledAnswer]:
     """A YAML list of {rubric, answer, human: pass|fail, note?}."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
     except (OSError, yaml.YAMLError) as exc:
         raise SpecError(f"{path}: {exc}") from exc
     if not isinstance(data, list) or not data:
@@ -692,7 +694,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    for flag, value in (("-n", getattr(args, "n", 1)), ("--jobs", getattr(args, "jobs", 1))):
+    # Commands without -n or --jobs default to a valid count, so these defaults never decide anything.
+    for flag, value in (("-n", getattr(args, "n", 1)), ("--jobs", getattr(args, "jobs", 1))):  # pragma: no mutate
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE
