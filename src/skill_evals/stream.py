@@ -31,7 +31,7 @@ class RunRecord:
 
 def parse_stream(lines: Iterable[str]) -> RunRecord:
     record = RunRecord()
-    saw_result = False
+    saw_result = False  # pragma: no mutate (None is just as falsy)
     last_text = ""
     for raw in lines:
         line = raw.strip()
