@@ -5,9 +5,11 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import hashlib
 from typing import Any, TypeVar
 
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
+from .receipt import dir_hash
 from .runner import Runner
 from .spec import OutcomeCase, Skill, TriggerCase
 from .stats import paired_bootstrap_diff_ci, cohen_kappa, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
@@ -191,6 +193,7 @@ class ArmResults:
                 f"pass_hat_{k}": pass_hat_k(passed, k),
             }
         return {
+            "name": self.name,
             "operational_pass_rate": self.operational_pass_rate,
             "operational_pass_rate_ci95": _interval_dict(sum(self.admitted), len(self.admitted)),
             "admitted": len(self.admitted),
@@ -210,8 +213,14 @@ class ArmResults:
                     "case": r.case,
                     "passed": r.passed,
                     "is_error": r.is_error,
+                    "run_is_error": r.run.is_error,
                     "error": r.run.error,
                     "skill_fired": r.run.skill_fired,
+                    "skills_invoked": r.run.skills_invoked,
+                    "tools_used": r.run.tools_used,
+                    "model": r.run.model,
+                    "cost_usd": r.run.cost_usd,
+                    "num_turns": r.run.num_turns,
                     "input_tokens": r.run.input_tokens,
                     "output_tokens": r.run.output_tokens,
                     "duration_ms": r.run.duration_ms,
@@ -266,6 +275,7 @@ class CompareReport:
     seed: int
     n: int
     pairwise: list[PairwiseResult] = field(default_factory=list)
+    case_fingerprints: dict[str, dict[str, str | None]] = field(default_factory=dict)
 
     def interval(self) -> tuple[float, float, float] | None:
         """Paired by case, over every admitted run: an error or timeout is a failure of its arm."""
@@ -312,7 +322,16 @@ class CompareReport:
             "verdict": self.verdict,
             "pairwise": [p.to_dict() for p in self.pairwise],
             "cost_usd": self.cost_usd,
+            "cases": self.case_fingerprints,
         }
+
+
+def case_fingerprint(case: OutcomeCase) -> dict[str, str | None]:
+    """What the agent saw for a case. A stored answer can be graded again only while this holds."""
+    return {
+        "prompt_sha256": hashlib.sha256(case.prompt.encode()).hexdigest(),
+        "files_sha256": dir_hash(case.files) if case.files else None,
+    }
 
 
 def _ask(judge: PairJudge, criterion: str, a: str, b: str, reference: str | None) -> tuple[str, str, float]:
@@ -387,12 +406,110 @@ def run_compare(
     per_arm = len(cases) * n
     results = {name: ArmResults(name, outcomes[i * per_arm : (i + 1) * per_arm]) for i, (name, _) in enumerate(arms)}
     report = CompareReport(skill.name, results["with_skill"], results.get("without_skill"), seed, n)
-    if pair_judge is not None and report.without_skill is not None:
-        for i, case in enumerate(cases):
-            if case.preference:
-                with_runs = report.with_skill.results[i * n : (i + 1) * n]
-                without_runs = report.without_skill.results[i * n : (i + 1) * n]
-                report.pairwise.append(_pairwise(case, with_runs, without_runs, pair_judge, workers))
+    report.case_fingerprints = {case.name: case_fingerprint(case) for case in cases}
+    _add_pairwise(report, cases, pair_judge, workers)
+    return report
+
+
+def _add_pairwise(report: CompareReport, cases: list[OutcomeCase], pair_judge: PairJudge | None, workers: int) -> None:
+    if pair_judge is None or report.without_skill is None:
+        return
+    for case in cases:
+        if case.preference:
+            with_runs = [r for r in report.with_skill.results if r.case == case.name]
+            without_runs = [r for r in report.without_skill.results if r.case == case.name]
+            report.pairwise.append(_pairwise(case, with_runs, without_runs, pair_judge, workers))
+
+
+# --- regrade ----------------------------------------------------------------------------------
+
+
+class RegradeError(Exception):
+    """A stored report whose answers cannot be graded again with the current cases."""
+
+
+def _stored_run(run: dict[str, Any]) -> RunRecord:
+    # Reports before 0.5.0 lack run_is_error; a run that errored was stored with no checks at all.
+    run_is_error = run.get("run_is_error", bool(run.get("is_error")) and not run.get("checks"))
+    return RunRecord(
+        final_text=run.get("final_text") or "",
+        is_error=run_is_error,
+        error=run.get("error") or "",
+        skill_fired=bool(run.get("skill_fired")),
+        skills_invoked=list(run.get("skills_invoked") or []),
+        tools_used=list(run.get("tools_used") or []),
+        model=run.get("model") or "",
+        num_turns=run.get("num_turns") or 0,
+        input_tokens=run.get("input_tokens") or 0,
+        output_tokens=run.get("output_tokens") or 0,
+        duration_ms=run.get("duration_ms") or 0,
+        permission_denials=list(run.get("permission_denials") or []),
+        cost_usd=0.0,  # the agent cost was paid by the source report; a regrade spends only on judges
+    )
+
+
+def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_same_evals: bool = False) -> None:
+    """Raise unless every case in the report exists now and its agent saw the same prompt and files.
+
+    `trust_same_evals` admits a report written before case fingerprints existed; the caller sets it only
+    after checking that the evals directory is byte-identical to the one that produced the report.
+    """
+    current = {case.name: case for case in cases}
+    arms = [source.get("with_skill"), source.get("without_skill")]
+    names = list(dict.fromkeys(run["case"] for arm in arms if arm for run in arm.get("runs", [])))
+    missing = [name for name in names if name not in current]
+    if missing:
+        raise RegradeError(f"cases in the report but not in the suite: {', '.join(missing)}")
+    stored = source.get("cases")
+    if stored is None:
+        if not trust_same_evals:
+            raise RegradeError(
+                "the report has no case fingerprints (written before skill-evals 0.5.0) and the evals changed "
+                "since, so the stored answers may answer different prompts"
+            )
+        return
+    changed = []
+    for name in names:
+        now = case_fingerprint(current[name])
+        was = stored.get(name) or {}
+        for key, label in (("prompt_sha256", "prompt"), ("files_sha256", "files")):
+            if was.get(key) != now[key]:
+                changed.append(f"{name} ({label})")
+    if changed:
+        raise RegradeError(
+            f"the agent saw a different prompt or files for: {', '.join(changed)}; run compare again for these cases"
+        )
+
+
+def run_regrade(
+    source: dict[str, Any],
+    cases: list[OutcomeCase],
+    judge: Judge | None,
+    pair_judge: PairJudge | None = None,
+    workers: int = 1,
+    trust_same_evals: bool = False,
+) -> CompareReport:
+    """Grade the answers stored in a compare report with the current checks and judges. No agent runs."""
+    check_regradable(source, cases, trust_same_evals)
+    current = {case.name: case for case in cases}
+
+    def arm(data: dict[str, Any] | None, default_name: str) -> ArmResults | None:
+        if data is None:
+            return None
+        runs = data.get("runs", [])
+        jobs = [lambda run=run: evaluate_case(current[run["case"]], _stored_run(run), judge) for run in runs]
+        return ArmResults(data.get("name", default_name), run_jobs(jobs, workers))
+
+    with_skill = arm(source.get("with_skill"), "with_skill")
+    if with_skill is None:
+        raise RegradeError("the report has no with_skill arm")
+    report = CompareReport(
+        str(source.get("skill")), with_skill, arm(source.get("without_skill"), "without_skill"),
+        int(source.get("seed") or 0), int(source.get("n") or 0),
+    )
+    used = [current[name] for name in dict.fromkeys(r.case for r in with_skill.results)]
+    report.case_fingerprints = {case.name: case_fingerprint(case) for case in used}
+    _add_pairwise(report, used, pair_judge, workers)
     return report
 
 
