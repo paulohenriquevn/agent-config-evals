@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- `compare` counts a run that errors or times out as a failure of its arm in the pass rate and the verdict, and prints the rate over finished runs next to it; before, a version that timed out more often could tie with one that finished every run (#13).
+- The `compare` interval now comes from a bootstrap over cases, paired between the arms, with repetitions resampled inside each case; before, every repetition counted as an independent case and the interval came out too narrow (#14).
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

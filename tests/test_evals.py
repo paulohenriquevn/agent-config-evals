@@ -5,7 +5,7 @@ import pytest
 from skill_evals.checks import ClaudeJudge, JudgeError, evaluate_case, evaluate_check, parse_verdict
 from skill_evals.evals import run_compare, run_triggers
 from skill_evals.spec import Check, OutcomeCase, Skill, TriggerCase
-from skill_evals.stats import bootstrap_diff_ci
+from skill_evals.stats import paired_bootstrap_diff_ci
 from skill_evals.stream import RunRecord
 
 from .conftest import FakeRunner
@@ -124,8 +124,13 @@ def test_compare_without_baseline_runs_one_arm(skill: Skill) -> None:
 
 
 def test_bootstrap_is_deterministic() -> None:
-    a, b = [True] * 7 + [False] * 3, [True] * 4 + [False] * 6
-    assert bootstrap_diff_ci(a, b, seed=7) == bootstrap_diff_ci(a, b, seed=7)
+    cases = [([True] * 7 + [False] * 3, [True] * 4 + [False] * 6), ([True, False], [False, False])]
+    assert paired_bootstrap_diff_ci(cases, seed=7) == paired_bootstrap_diff_ci(cases, seed=7)
+
+
+def test_paired_bootstrap_rejects_a_case_missing_an_arm() -> None:
+    with pytest.raises(ValueError):
+        paired_bootstrap_diff_ci([([True], [])])
 
 
 def test_report_sums_cost(skill: Skill) -> None:
@@ -135,3 +140,42 @@ def test_report_sums_cost(skill: Skill) -> None:
     # 2 arms x 2 runs x (0.01 run + 0.002 judge)
     assert report.cost_usd == pytest.approx(4 * 0.012)
     assert report.to_dict()["cost_usd"] == pytest.approx(0.048)
+
+
+def test_errored_runs_count_as_failures_in_the_verdict(skill: Skill) -> None:
+    # A version that times out more often must not tie with one that finishes every run.
+    calls = {"demo": 0}
+
+    def answer(prompt: str, s: Skill | None) -> RunRecord:
+        if s is not None:
+            calls["demo"] += 1
+            if calls["demo"] <= 4:
+                return RunRecord(is_error=True, error="timeout")
+        return RunRecord(final_text="GOOD", cost_usd=0.01)
+
+    case = OutcomeCase("c", "p", [Check("contains", "GOOD")])
+    report = run_compare(skill, [case], FakeRunner(answer), None, n=10)
+
+    assert report.with_skill.pass_rate == pytest.approx(1.0)  # over finished runs, kept for diagnosis
+    assert report.with_skill.operational_pass_rate == pytest.approx(0.6)  # over every run
+    value, _, high = report.interval()
+    assert value == pytest.approx(-0.4)
+    assert high < 0
+    assert report.verdict == "hurts"
+    data = report.to_dict()["with_skill"]
+    assert (data["operational_pass_rate"], data["admitted"], data["errors"]) == (pytest.approx(0.6), 10, 4)
+
+
+def test_interval_resamples_cases_not_repetitions(skill: Skill) -> None:
+    # One case where the skill always wins and one where neither arm passes. With two cases the
+    # evidence is one case out of two; ten repetitions each must not read as twenty observations.
+    def answer(prompt: str, s: Skill | None) -> RunRecord:
+        return RunRecord(final_text="GOOD" if (prompt == "a" and s is not None) else "bad")
+
+    cases = [OutcomeCase("a", "a", [Check("contains", "GOOD")]), OutcomeCase("b", "b", [Check("contains", "GOOD")])]
+    report = run_compare(skill, cases, FakeRunner(answer), None, n=10)
+
+    value, low, _ = report.interval()
+    assert value == pytest.approx(0.5)
+    assert low == pytest.approx(0.0)
+    assert report.verdict == "no clear difference"
