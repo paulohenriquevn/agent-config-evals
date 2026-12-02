@@ -12,6 +12,7 @@ skill-evals = "skill_evals.cli:main"
 
 [dependency-groups]
 dev = [
+    "mutmut>=3",
     "mypy>=1.13",
     "pytest>=8.0",
     "ruff>=0.8",
@@ -42,3 +43,9 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PLW", "ISC"]
 python_version = "3.11"
 strict = true
 files = ["src"]
+
+[tool.mutmut]
+paths_to_mutate = ["src/skill_evals/"]
+tests_dir = ["tests/"]
+also_copy = ["examples/"]
+pytest_add_cli_args = ["-m", "not live", "-x", "-q", "-p", "no:cacheprovider"]
