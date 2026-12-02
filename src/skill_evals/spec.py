@@ -21,7 +21,15 @@ SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKILL_NAME_MAX_LENGTH = 64
 CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex", "rubric")
 DETERMINISTIC_CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex")
-CASE_KEYS = ("prompt", "checks", "preference", "reference", "known_good", "known_bad")
+CASE_KEYS = ("prompt", "checks", "preference", "reference", "known_good", "known_bad", "split")
+# dev is what you iterate on; test is held back to check that a change generalizes.
+SPLITS = ("dev", "test")
+DEFAULT_SPLIT = "dev"
+
+
+def normalized_prompt(prompt: str) -> str:
+    """The form used to find the same prompt in two splits: case and spacing do not make it new."""
+    return " ".join(prompt.lower().split())
 
 
 class SpecError(Exception):
@@ -50,6 +58,7 @@ class TriggerCase:
     prompt: str
     should_trigger: bool
     owner: str | None = None  # another skill that should win this prompt instead
+    split: str = DEFAULT_SPLIT
 
 
 @dataclass(frozen=True)
@@ -85,6 +94,7 @@ class OutcomeCase:
     files: Path | None = None  # copied into the run's working directory before the prompt
     known_good: str | None = None  # a correct answer: every deterministic check must pass it
     known_bad: tuple[str, ...] = ()  # wrong answers: each must fail a check
+    split: str = DEFAULT_SPLIT
 
 
 def is_valid_skill_name(name: str) -> bool:
@@ -186,6 +196,8 @@ def _validate_triggers(path: Path) -> list[ValidationIssue]:
 
     issues = []
     for i, item in enumerate(data):
+        if isinstance(item, dict) and item.get("split", DEFAULT_SPLIT) not in SPLITS:
+            issues.append(ValidationIssue(str(path), f"[{i}].split", f"must be one of {', '.join(SPLITS)}"))
         if not isinstance(item, dict) or not str(item.get("prompt", "")).strip():
             issues.append(ValidationIssue(str(path), f"[{i}].prompt", "missing"))
         elif not isinstance(item.get("should_trigger"), bool):
@@ -196,12 +208,31 @@ def _validate_triggers(path: Path) -> list[ValidationIssue]:
                 issues.append(ValidationIssue(str(path), f"[{i}].owner", "only makes sense with should_trigger: false"))
             elif not isinstance(owner, str) or not is_valid_skill_name(owner):
                 issues.append(ValidationIssue(str(path), f"[{i}].owner", "must be the kebab-case name of another skill"))
-    flags = {item.get("should_trigger") for item in data if isinstance(item, dict)}
-    if True not in flags:
-        issues.append(ValidationIssue(str(path), "should_trigger", "needs at least one case with should_trigger: true"))
-    if False not in flags:
-        issues.append(ValidationIssue(str(path), "should_trigger", "needs at least one case with should_trigger: false"))
+    items = [item for item in data if isinstance(item, dict) and item.get("split", DEFAULT_SPLIT) in SPLITS]
+    present = sorted({item.get("split", DEFAULT_SPLIT) for item in items}) or [DEFAULT_SPLIT]
+    for split in present:
+        flags = {item.get("should_trigger") for item in items if item.get("split", DEFAULT_SPLIT) == split}
+        where = "" if present == [DEFAULT_SPLIT] else f"split '{split}' "
+        for wanted in (True, False):
+            if wanted not in flags:
+                issues.append(
+                    ValidationIssue(str(path), "should_trigger", f"{where}needs at least one case with should_trigger: {str(wanted).lower()}")
+                )
+    issues.extend(_cross_split_duplicates(str(path), [(str(i.get("prompt", "")), i.get("split", DEFAULT_SPLIT)) for i in items]))
     return issues
+
+
+def _cross_split_duplicates(file: str, prompts: list[tuple[str, str]]) -> list[ValidationIssue]:
+    """A prompt in both splits leaks the test set into development."""
+    splits_by_prompt: dict[str, set[str]] = {}
+    for prompt, split in prompts:
+        if prompt.strip():
+            splits_by_prompt.setdefault(normalized_prompt(prompt), set()).add(split)
+    return [
+        ValidationIssue(file, "prompt", f"{prompt!r} is in both dev and test")
+        for prompt, splits in splits_by_prompt.items()
+        if len(splits) > 1
+    ]
 
 
 def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
@@ -209,6 +240,7 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
     if not files:
         return [ValidationIssue(str(cases_dir), "cases", "needs at least one <case-name>/case.yaml")]
     issues = []
+    prompts: list[tuple[str, str]] = []
     for path in files:
         try:
             data = _load_yaml(path)
@@ -223,6 +255,10 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
                 issues.append(ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(CASE_KEYS)}"))
         if not str(data.get("prompt", "")).strip():
             issues.append(ValidationIssue(str(path), "prompt", "missing"))
+        if data.get("split", DEFAULT_SPLIT) not in SPLITS:
+            issues.append(ValidationIssue(str(path), "split", f"must be one of {', '.join(SPLITS)}"))
+        else:
+            prompts.append((str(data.get("prompt", "")), data.get("split", DEFAULT_SPLIT)))
         for key in ("preference", "reference", "known_good"):
             if key in data and not _non_empty_string(data[key]):
                 issues.append(ValidationIssue(str(path), key, "must be a non-empty string"))
@@ -241,6 +277,7 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
         issues.extend(check_issues)
         if not check_issues and not any(issue.field.startswith("known_") for issue in issues if issue.file == str(path)):
             issues.extend(_validate_known_answers(path, _parse_checks(checks), data.get("known_good"), known_bad))
+    issues.extend(_cross_split_duplicates(str(cases_dir), prompts))
     return issues
 
 
@@ -332,7 +369,12 @@ def load_skill(skill_dir: Path) -> Skill:
 def load_triggers(skill_dir: Path) -> list[TriggerCase]:
     data = _load_yaml(skill_dir / "evals" / "triggers.yaml")
     return [
-        TriggerCase(prompt=str(item["prompt"]), should_trigger=bool(item["should_trigger"]), owner=item.get("owner"))
+        TriggerCase(
+            prompt=str(item["prompt"]),
+            should_trigger=bool(item["should_trigger"]),
+            owner=item.get("owner"),
+            split=item.get("split", DEFAULT_SPLIT),
+        )
         for item in data
     ]
 
@@ -352,6 +394,7 @@ def load_cases(skill_dir: Path) -> list[OutcomeCase]:
                 files=path.parent / "files" if (path.parent / "files").is_dir() else None,
                 known_good=data.get("known_good"),
                 known_bad=tuple(data.get("known_bad", [])),
+                split=data.get("split", DEFAULT_SPLIT),
             )
         )
     return cases

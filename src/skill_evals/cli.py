@@ -19,6 +19,7 @@ from .evals import (
     LabeledAnswer,
     RegradeError,
     TriggerReport,
+    case_fingerprint,
     run_calibration,
     run_compare,
     run_regrade,
@@ -59,12 +60,47 @@ def _pct(value: float | None) -> str:
 
 
 def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    # Microseconds keep two reports of one second apart; exist_ok=False makes a collision loud, never an overwrite.
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=False)
     path = run_dir / f"{report_name or command}.json"
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return path
+
+
+def _in_split(items: list[Any], split: str) -> list[Any]:
+    return [item for item in items if split == "all" or item.split == split]
+
+
+def _test_set_hash(prompts: list[tuple[str, str | None]]) -> str | None:
+    """Identity of the test set: the prompts (and files) the agent sees. Editing checks or dev items keeps it."""
+    if not prompts:
+        return None
+    return hashlib.sha256(json.dumps(sorted(prompts), separators=(",", ":")).encode()).hexdigest()
+
+
+def _record_test_exposure(meta: dict[str, Any], out_dir: Path, command: str, skill: str, test_set: str | None) -> None:
+    """Count the earlier reports in `out_dir` that already showed results on this test set."""
+    meta["test_set_sha256"] = test_set
+    meta["test_exposures_before"] = None
+    if test_set is None:
+        return
+    earlier = 0
+    for path in out_dir.glob(f"*/{command}.json") if out_dir.is_dir() else []:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if data.get("skill") == skill and (data.get("meta") or {}).get("test_set_sha256") == test_set:
+            earlier += 1
+    meta["test_exposures_before"] = earlier
+    if earlier:
+        print(
+            f"warning: {earlier} earlier report(s) in {out_dir} already showed results on this test set; "
+            "each look makes it less independent of the choices made after it",
+            file=sys.stderr,
+        )
 
 
 def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
@@ -155,14 +191,21 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
+    triggers = _in_split(load_triggers(skill.path), args.split)
+    if not triggers:
+        print(f"error: no trigger prompts in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
-    report = run_triggers(skill, load_triggers(skill.path), runner, args.n, workers=args.jobs)
+    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs)
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
         "triggers", skill.path, report.records, cli_version(args.claude_bin), args.n, neighbours=[s.name for s in neighbours]
     )
+    data["meta"]["split"] = args.split
+    test_set = _test_set_hash([(t.prompt, None) for t in triggers if t.split == "test"])
+    _record_test_exposure(data["meta"], Path(args.out), "triggers", skill.name, test_set)
     print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
     return EXIT_OK
 
@@ -221,12 +264,16 @@ def cmd_compare(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
+    cases = _in_split(load_cases(skill.path), args.split)
+    if not cases:
+        print(f"error: no cases in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
     neighbours = _neighbours(args)
     runner = ClaudeRunner(_config(args, neighbours))
     judge_runner = _judge_runner(args)
     report = run_compare(
         skill,
-        load_cases(skill.path),
+        cases,
         runner,
         ClaudeJudge(judge_runner),
         args.n,
@@ -250,10 +297,17 @@ def cmd_compare(args: argparse.Namespace) -> int:
         neighbours=[s.name for s in neighbours],
     )
     data["meta"]["judge_model"] = args.model
+    data["meta"]["split"] = args.split
+    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(cases))
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
     return _report_exit(report)
+
+
+def _case_test_set(cases: list[Any]) -> str | None:
+    fingerprints = [case_fingerprint(case) for case in cases if case.split == "test"]
+    return _test_set_hash([(f["prompt_sha256"], f["files_sha256"]) for f in fingerprints])
 
 
 def cmd_regrade(args: argparse.Namespace) -> int:
@@ -310,6 +364,8 @@ def cmd_regrade(args: argparse.Namespace) -> int:
             ),
         },
     }
+    regraded_cases = [case for case in load_cases(skill.path) if case.name in report.case_fingerprints]
+    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(regraded_cases))
     print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
     return _report_exit(report)
 
@@ -424,6 +480,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     def run_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("skill")
+        p.add_argument(
+            "--split",
+            choices=("dev", "test", "all"),
+            default="dev",
+            help="which prompts or cases to run: dev (default), the held-back test set, or all",
+        )
         p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
         claude_options(p)
         p.add_argument(

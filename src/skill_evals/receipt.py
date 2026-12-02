@@ -67,6 +67,8 @@ _META_KEYS = (
     "evals_sha256",
     "neighbours",
     "n",
+    "split",
+    "test_set_sha256",
 )
 
 
