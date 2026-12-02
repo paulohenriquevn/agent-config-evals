@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import shutil
+import tempfile
 import json
 import sys
 from datetime import datetime, timezone
@@ -29,8 +31,10 @@ from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_sk
 from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
+from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
 from .spec import (
     Skill,
+    TriggerCase,
     SpecError,
     known_answer_coverage,
     load_cases,
@@ -80,14 +84,17 @@ def _test_set_hash(prompts: list[tuple[str, str | None]]) -> str | None:
     return hashlib.sha256(json.dumps(sorted(prompts), separators=(",", ":")).encode()).hexdigest()
 
 
-def _record_test_exposure(meta: dict[str, Any], out_dir: Path, command: str, skill: str, test_set: str | None) -> None:
+def _record_test_exposure(
+    meta: dict[str, Any], out_dir: Path, reports: tuple[str, ...], skill: str, test_set: str | None
+) -> None:
     """Count the earlier reports in `out_dir` that already showed results on this test set."""
     meta["test_set_sha256"] = test_set
     meta["test_exposures_before"] = None
     if test_set is None:
         return
     earlier = 0
-    for path in out_dir.glob(f"*/{command}.json") if out_dir.is_dir() else []:
+    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")] if out_dir.is_dir() else []
+    for path in paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -101,6 +108,14 @@ def _record_test_exposure(meta: dict[str, Any], out_dir: Path, command: str, ski
             "each look makes it less independent of the choices made after it",
             file=sys.stderr,
         )
+
+
+# Reports that show results on the trigger test set: triggers --split test|all, and optimize's final check.
+TRIGGER_TEST_REPORTS = ("triggers", "optimize")
+
+
+def _trigger_test_set(triggers: list[TriggerCase]) -> str | None:
+    return _test_set_hash([(t.prompt, None) for t in triggers if t.split == "test"])
 
 
 def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
@@ -204,8 +219,8 @@ def cmd_triggers(args: argparse.Namespace) -> int:
         "triggers", skill.path, report.records, cli_version(args.claude_bin), args.n, neighbours=[s.name for s in neighbours]
     )
     data["meta"]["split"] = args.split
-    test_set = _test_set_hash([(t.prompt, None) for t in triggers if t.split == "test"])
-    _record_test_exposure(data["meta"], Path(args.out), "triggers", skill.name, test_set)
+    test_set = _trigger_test_set(triggers)
+    _record_test_exposure(data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, test_set)
     print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
     return EXIT_OK
 
@@ -298,7 +313,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     )
     data["meta"]["judge_model"] = args.model
     data["meta"]["split"] = args.split
-    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(cases))
+    _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(cases))
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
@@ -365,7 +380,7 @@ def cmd_regrade(args: argparse.Namespace) -> int:
         },
     }
     regraded_cases = [case for case in load_cases(skill.path) if case.name in report.case_fingerprints]
-    _record_test_exposure(data["meta"], Path(args.out), "compare", skill.name, _case_test_set(regraded_cases))
+    _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(regraded_cases))
     print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
     return _report_exit(report)
 
@@ -376,6 +391,92 @@ def _report_exit(report: CompareReport) -> int:
         print("error: every run of an arm errored; see the report for the errors", file=sys.stderr)
     elif code != EXIT_OK:
         print(f"exit {code}: verdict {report.verdict}", file=sys.stderr)
+    return code
+
+
+def print_optimize(result: OptimizeResult) -> None:
+    for c in result.candidates:
+        mark = "*" if c is result.winner else " "
+        score = f"rejected: {c.rejected}" if c.rejected else f"dev {c.dev_correct}/{c.dev_total}"
+        print(f" {mark}[{c.index}] {score}  {c.description[:90]!r}")
+    print(f"stopped: {result.stop_reason}")
+    interval = result.interval()
+    if interval is not None:
+        value, low, high = interval
+        print(f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {result.verdict}")
+    elif result.winner.index == 0:
+        print("test: not run, since no candidate beat the original description on dev")
+    print(f"cost ${result.spent_usd:.4f}")
+
+
+def cmd_optimize(args: argparse.Namespace) -> int:
+    try:
+        skill = load_skill(Path(args.skill))
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    triggers = load_triggers(skill.path)
+    dev, test = _in_split(triggers, "dev"), _in_split(triggers, "test")
+    if not dev or not test:
+        print(
+            "error: optimize needs dev trigger prompts and prompts marked split: test, so the winner is checked "
+            "on prompts the search never saw",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    neighbours = _neighbours(args)
+    proposer_config = _config(args)
+    proposer_config.no_tools = True
+    proposer_config.model = args.proposer_model or args.model
+    print(
+        f"dev {len(dev)} prompt(s) x {args.n} run(s) per candidate, up to {args.iterations} candidate(s); "
+        f"test {len(test)} prompt(s) run once at the end; cap ${args.max_cost_usd}"
+    )
+    result = run_optimize(
+        skill,
+        dev,
+        test,
+        ClaudeRunner(_config(args, neighbours)),
+        ClaudeProposer(ClaudeRunner(proposer_config)),
+        n=args.n,
+        iterations=args.iterations,
+        patience=args.patience,
+        max_cost_usd=args.max_cost_usd,
+        workers=args.jobs,
+        seed=args.seed,
+    )
+    print_optimize(result)
+    data = result.to_dict()
+    data["skill"] = skill.name
+    reports = [c.dev for c in result.candidates if c.dev] + [r for r in (result.test_original, result.test_winner) if r]
+    data["meta"] = build_meta(
+        "optimize",
+        skill.path,
+        [record for report in reports for record in report.records],
+        cli_version(args.claude_bin),
+        args.n,
+        seed=args.seed,
+        neighbours=[s.name for s in neighbours],
+    )
+    data["meta"]["proposer_model"] = proposer_config.model
+    data["meta"]["max_cost_usd"] = args.max_cost_usd
+    test_ran = result.test_winner is not None
+    _record_test_exposure(
+        data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, _trigger_test_set(test) if test_ran else None
+    )
+    path = _write_report(Path(args.out), "optimize", data)
+    (path.parent / "description.txt").write_text(result.winner.description + "\n", encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = with_description(skill.path, result.winner.description, Path(tmp) / skill.name)
+        shutil.copyfile(copy / "SKILL.md", path.parent / "SKILL.md")
+    print(f"report: {path}")
+    print(f"winner: {path.parent / 'description.txt'} (your SKILL.md was not changed)")
+    if result.dev_all_errored:
+        print("error: every dev run errored; see the report for the errors", file=sys.stderr)
+        return EXIT_INFRASTRUCTURE
+    code = {"helps": EXIT_OK, "hurts": EXIT_WORSE}.get(result.verdict or "", EXIT_INCONCLUSIVE)
+    if code != EXIT_OK:
+        print(f"exit {code}: {result.verdict or 'kept the original description'}", file=sys.stderr)
     return code
 
 
@@ -506,6 +607,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("triggers", help="measure when the skill fires")
     run_options(p)
     p.set_defaults(func=cmd_triggers)
+
+    p = sub.add_parser("optimize", help="search for a better description on the dev prompts, check it once on test")
+    p.add_argument("skill")
+    p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+    claude_options(p)
+    p.add_argument("--max-cost-usd", type=float, required=True, help="total spending cap, the final test run included")
+    p.add_argument("--iterations", type=int, default=5, help="most candidates to propose (default: 5)")
+    p.add_argument("--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)")
+    p.add_argument("--proposer-model", default=None, help="model that writes candidates (default: --model)")
+    p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
+    p.add_argument("--neighbour", action="append", default=[], metavar="DIR", help="install another skill next to this one (repeatable)")
+    p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_optimize)
 
     p = sub.add_parser("compare", help="run outcome cases with and without the skill")
     run_options(p)
