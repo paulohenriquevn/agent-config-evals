@@ -190,7 +190,8 @@ def with_description(skill_dir: Path, description: str, dest: Path) -> Path:
     body = _after_frontmatter(text, block)
     # One line per key whatever the length; the test pins key order and unicode.
     dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, width=1_000_000)  # pragma: no mutate
-    skill_md.write_text(f"---\n{dumped}---\n{body}", encoding="utf-8")  # pragma: no mutate (UTF-8 host)
+    content = f"---\n{dumped}---\n{body}"
+    skill_md.write_text(content, encoding="utf-8")  # pragma: no mutate (UTF-8 host)
     return dest
 
 
@@ -256,7 +257,13 @@ def _measure(
     with tempfile.TemporaryDirectory(prefix="skill-evals-optimize-") as tmp:  # pragma: no mutate
         path = with_description(skill.path, description, Path(tmp) / skill.name)
         measured = Skill(skill.name, description, path)
-        return run_triggers(measured, list(cases), runner, n, workers=workers)  # pragma: no mutate (parallelism)
+        return run_triggers(
+            measured,
+            list(cases),
+            runner,
+            n,
+            workers=workers,  # pragma: no mutate (parallelism)
+        )
 
 
 def run_optimize(
@@ -282,7 +289,8 @@ def run_optimize(
     original.dev = _measure(skill, skill.description, dev, runner, n, workers)
     candidates, incumbent = [original], original
     spent = original.dev.cost_usd
-    per_run = spent / max(1, len(dev) * n)  # pragma: no mutate (dev is never empty and n >= 1)
+    runs = max(1, len(dev) * n)  # pragma: no mutate (dev is never empty and n >= 1)
+    per_run = spent / runs
     test_reserve = 2 * len(test) * n * per_run  # the final run on the original and the winner
     proposal_costs: list[float] = []
     without_gain = 0

@@ -68,12 +68,13 @@ def _pct(value: float | None) -> str:
 
 
 def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
-    # Microseconds keep two reports of one second apart; exist_ok=False makes a collision loud, never an overwrite.
+    # Microseconds keep two reports of one second apart; mkdir raises on a collision, so it is never an overwrite.
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
-    run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir.mkdir(parents=True)
     path = run_dir / f"{report_name or command}.json"
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     return path
 
 
@@ -480,7 +481,8 @@ def cmd_optimize(args: argparse.Namespace) -> int:
     )
     path = _write_report(Path(args.out), "optimize", data)
     winner_file = path.parent / "description.txt"
-    winner_file.write_text(result.winner.description + "\n", encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
+    winner_text = result.winner.description + "\n"
+    winner_file.write_text(winner_text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     with tempfile.TemporaryDirectory() as tmp:
         copy = with_description(skill.path, result.winner.description, Path(tmp) / skill.name)
         shutil.copyfile(copy / "SKILL.md", path.parent / "SKILL.md")
@@ -694,7 +696,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     # Commands without -n or --jobs default to a valid count, so these defaults never decide anything.
-    for flag, value in (("-n", getattr(args, "n", 1)), ("--jobs", getattr(args, "jobs", 1))):  # pragma: no mutate
+    for flag, dest in (("-n", "n"), ("--jobs", "jobs")):
+        value = getattr(args, dest, 1)  # pragma: no mutate
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE

@@ -45,7 +45,8 @@ def cohen_kappa(a: Sequence[bool], b: Sequence[bool]) -> float | None:
     if len(a) != len(b) or not a:
         return None
     n = len(a)
-    observed = sum(x == y for x, y in zip(a, b, strict=True)) / n  # pragma: no mutate (lengths checked above)
+    pairs = zip(a, b, strict=True)  # pragma: no mutate (lengths checked above)
+    observed = sum(x == y for x, y in pairs) / n
     pa, pb = sum(a) / n, sum(b) / n
     expected = pa * pb + (1 - pa) * (1 - pb)
     if expected == 1:
@@ -60,7 +61,9 @@ def percentile_interval(sorted_values: Sequence[float], confidence: float) -> tu
 
     def rank(share: float) -> int:
         # Round away float noise first: (1 - 0.9) / 2 * 100 is 4.999999999999999, and the rank is 5.
-        return min(n - 1, int(round(share * n, 9)))  # pragma: no mutate (10 digits behaves the same)
+        scaled = share * n
+        rounded = round(scaled, 9)  # pragma: no mutate (10 digits behaves the same)
+        return min(n - 1, int(rounded))
 
     return sorted_values[rank(tail)], sorted_values[rank(1 - tail)]
 

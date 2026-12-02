@@ -454,3 +454,13 @@ def test_optimize_that_helps_exits_0_and_counts_test_looks(
     assert (data["meta"]["seed"], data["meta"]["test_exposures_before"]) == (6, 0)
     _, _, stderr = run(capsys, *argv)
     assert stderr.startswith(f"warning: 1 earlier report(s) in {work / 'runs'}")
+
+
+def test_regrade_of_a_report_without_the_second_arm(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "2", "--no-baseline"))
+    source, _ = report(work / "runs", "compare")
+    code, stdout, stderr = run(capsys, *fake(work, "regrade", str(source), str(work / "demo")))
+    _, data = report(work / "runs", "regrade", "compare")
+    assert (code, stderr) == (0, "")
+    assert stdout.splitlines()[0].startswith("  with_skill     pass 100% (2/2)")
+    assert data["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(0.02)
