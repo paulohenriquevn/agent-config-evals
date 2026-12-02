@@ -17,7 +17,16 @@ from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_sk
 from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .spec import Skill, SpecError, load_cases, load_skill, load_triggers, read_skill_definition, validate
+from .spec import (
+    Skill,
+    SpecError,
+    known_answer_coverage,
+    load_cases,
+    load_skill,
+    load_triggers,
+    read_skill_definition,
+    validate,
+)
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 
@@ -75,6 +84,16 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if issues:
         print(f"{len(issues)} problem(s)", file=sys.stderr)
         return EXIT_INVALID
+    coverage = known_answer_coverage(load_cases(Path(args.skill)))
+    print(
+        f"known answers: {coverage.with_known_good} of {coverage.cases} case(s) have known_good; "
+        f"{coverage.known_bad_rejected_offline} known_bad answer(s) checked offline"
+    )
+    if coverage.known_bad_left_to_rubric:
+        print(
+            f"note: {coverage.known_bad_left_to_rubric} known_bad answer(s) pass every offline check and rely on a "
+            "rubric; validate cannot run a judge, so grade them with `skill-evals calibrate`"
+        )
     print("ok")
     return EXIT_OK
 

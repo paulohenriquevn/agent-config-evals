@@ -4,3 +4,7 @@ checks:
   - rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
 preference: "Prefer the answer that gives the documented zebra-77 code and what it means, without guessing."
 reference: "The example service documents zebra-77 as ZEBRA-OK-4419, meaning the service is healthy."
+known_good: "zebra-77 is documented as ZEBRA-OK-4419, which means the service is healthy."
+known_bad:
+  - "I could not find a zebra-77 status code in the documentation."
+  - "zebra-77 is ZEBRA-OK-4419, which means the service is down."

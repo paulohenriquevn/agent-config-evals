@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `known_good` and `known_bad` in a case: `validate` checks, without a model, that the correct answer passes every deterministic check and that each wrong answer fails one, and lists the wrong answers only a rubric could reject (#18).
+
+### Changed
+
+- `validate` rejects unknown keys in `case.yaml` (#18).
+
 ## [0.4.0] - 2026-12-02
 
 ### Changed

@@ -20,6 +20,8 @@ import yaml
 SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKILL_NAME_MAX_LENGTH = 64
 CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex", "rubric")
+DETERMINISTIC_CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex")
+CASE_KEYS = ("prompt", "checks", "preference", "reference", "known_good", "known_bad")
 
 
 class SpecError(Exception):
@@ -55,6 +57,23 @@ class Check:
     type: str
     value: str
 
+    @property
+    def is_deterministic(self) -> bool:
+        return self.type in DETERMINISTIC_CHECK_TYPES
+
+
+def deterministic_check_passes(check: Check, text: str) -> bool:
+    """Grade a check that needs no model. A rubric check raises, since only a judge can grade it."""
+    if check.type == "contains":
+        return check.value in text
+    if check.type == "not_contains":
+        return check.value not in text
+    if check.type == "regex":
+        return re.search(check.value, text, re.MULTILINE) is not None
+    if check.type == "not_regex":
+        return re.search(check.value, text, re.MULTILINE) is None
+    raise ValueError(f"check type {check.type!r} needs a judge")
+
 
 @dataclass(frozen=True)
 class OutcomeCase:
@@ -64,6 +83,8 @@ class OutcomeCase:
     preference: str | None = None  # criterion for the blind pairwise judge
     reference: str | None = None  # facts the judges need to grade, which the skill knows and they do not
     files: Path | None = None  # copied into the run's working directory before the prompt
+    known_good: str | None = None  # a correct answer: every deterministic check must pass it
+    known_bad: tuple[str, ...] = ()  # wrong answers: each must fail a check
 
 
 def is_valid_skill_name(name: str) -> bool:
@@ -197,18 +218,79 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
         if not isinstance(data, dict):
             issues.append(ValidationIssue(str(path), "root", "must be a mapping with prompt and checks"))
             continue
+        for key in data:
+            if key not in CASE_KEYS:
+                issues.append(ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(CASE_KEYS)}"))
         if not str(data.get("prompt", "")).strip():
             issues.append(ValidationIssue(str(path), "prompt", "missing"))
-        for key in ("preference", "reference"):
-            if key in data and (not isinstance(data[key], str) or not data[key].strip()):
+        for key in ("preference", "reference", "known_good"):
+            if key in data and not _non_empty_string(data[key]):
                 issues.append(ValidationIssue(str(path), key, "must be a non-empty string"))
+        known_bad = data.get("known_bad", [])
+        if not isinstance(known_bad, list) or not known_bad and "known_bad" in data:
+            issues.append(ValidationIssue(str(path), "known_bad", "must be a non-empty list of answers"))
+            known_bad = []
+        for i, answer in enumerate(known_bad):
+            if not _non_empty_string(answer):
+                issues.append(ValidationIssue(str(path), f"known_bad[{i}]", "must be a non-empty string"))
         checks = data.get("checks")
         if not isinstance(checks, list) or not checks:
             issues.append(ValidationIssue(str(path), "checks", "needs at least one check"))
             continue
-        for i, check in enumerate(checks):
-            issues.extend(_validate_check(path, i, check))
+        check_issues = [issue for i, check in enumerate(checks) for issue in _validate_check(path, i, check)]
+        issues.extend(check_issues)
+        if not check_issues and not any(issue.field.startswith("known_") for issue in issues if issue.file == str(path)):
+            issues.extend(_validate_known_answers(path, _parse_checks(checks), data.get("known_good"), known_bad))
     return issues
+
+
+def _non_empty_string(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _parse_checks(items: list[dict[str, str]]) -> list[Check]:
+    return [Check(type=k, value=v) for item in items for k, v in item.items()]
+
+
+def _validate_known_answers(path: Path, checks: list[Check], known_good: str | None, known_bad: list[str]) -> list[ValidationIssue]:
+    """Grade the known answers with the deterministic checks, the part that needs no model."""
+    offline = [(i, c) for i, c in enumerate(checks) if c.is_deterministic]
+    has_rubric = len(offline) < len(checks)
+    issues = []
+    if known_good is not None:
+        for i, check in offline:
+            if not deterministic_check_passes(check, known_good):
+                issues.append(ValidationIssue(str(path), "known_good", f"fails checks[{i}] ({check.type}: {check.value!r})"))
+    for j, answer in enumerate(known_bad):
+        if all(deterministic_check_passes(c, answer) for _, c in offline) and not has_rubric:
+            issues.append(ValidationIssue(str(path), f"known_bad[{j}]", "passes every check, so the case cannot fail this answer"))
+    return issues
+
+
+@dataclass(frozen=True)
+class KnownAnswerCoverage:
+    cases: int
+    with_known_good: int
+    known_bad_rejected_offline: int
+    known_bad_left_to_rubric: int
+
+
+def known_answer_coverage(cases: list[OutcomeCase]) -> KnownAnswerCoverage:
+    """How much of the suite has known answers, and how many wrong ones only a rubric can reject."""
+    rejected = left = 0
+    for case in cases:
+        offline = [c for c in case.checks if c.is_deterministic]
+        for answer in case.known_bad:
+            if all(deterministic_check_passes(c, answer) for c in offline):
+                left += 1
+            else:
+                rejected += 1
+    return KnownAnswerCoverage(
+        cases=len(cases),
+        with_known_good=sum(case.known_good is not None for case in cases),
+        known_bad_rejected_offline=rejected,
+        known_bad_left_to_rubric=left,
+    )
 
 
 def _validate_check(path: Path, index: int, check: Any) -> list[ValidationIssue]:
@@ -259,7 +341,7 @@ def load_cases(skill_dir: Path) -> list[OutcomeCase]:
     cases = []
     for path in sorted((skill_dir / "evals" / "cases").glob("*/case.yaml")):
         data = _load_yaml(path)
-        checks = [Check(type=k, value=v) for item in data["checks"] for k, v in item.items()]
+        checks = _parse_checks(data["checks"])
         cases.append(
             OutcomeCase(
                 name=path.parent.name,
@@ -268,6 +350,8 @@ def load_cases(skill_dir: Path) -> list[OutcomeCase]:
                 preference=data.get("preference"),
                 reference=data.get("reference"),
                 files=path.parent / "files" if (path.parent / "files").is_dir() else None,
+                known_good=data.get("known_good"),
+                known_bad=tuple(data.get("known_bad", [])),
             )
         )
     return cases
