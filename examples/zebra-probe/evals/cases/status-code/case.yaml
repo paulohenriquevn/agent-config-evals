@@ -1,0 +1,4 @@
+prompt: "What is the zebra-77 status code?"
+checks:
+  - contains: "ZEBRA-OK-4419"
+  - rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
