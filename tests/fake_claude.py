@@ -3,12 +3,14 @@
 
 - `--version` prints a fixed version.
 - A rubric judge passes an answer that contains ZEBRA.
-- A pairwise judge prefers the answer that contains ZEBRA, and calls a tie otherwise.
+- A pairwise judge prefers the answer that contains ZEBRA, and calls a tie otherwise; it replies with no JSON
+  when the criterion mentions "unreadable".
 - The description proposer proposes $FAKE_CLAUDE_PROPOSAL, or a fixed description that mentions zebra.
 - An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
   and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
 - An agent run with the skill `helper` installed calls it when the prompt mentions "table".
-- An agent run whose prompt mentions "crash" ends with an error result.
+- An agent run whose prompt mentions "crash" ends with an error result, and one that mentions "denied" reports
+  a denied tool call.
 
 Every call appends its arguments and the skills installed in its working directory to $FAKE_CLAUDE_LOG.
 """
@@ -44,6 +46,8 @@ def main(argv: list[str]) -> int:
     events: list[dict[str, object]] = [{"type": "system", "subtype": "init", "model": "fake-model"}]
     if "<rubric>" in prompt:
         answer = json.dumps({"pass": "ZEBRA" in between(prompt, "answer"), "reason": "checked for ZEBRA"})
+    elif "<criterion>" in prompt and "unreadable" in between(prompt, "criterion"):
+        answer = "no verdict here"
     elif "<criterion>" in prompt:
         a, b = "ZEBRA" in between(prompt, "answer_a"), "ZEBRA" in between(prompt, "answer_b")
         answer = json.dumps({"winner": "A" if a and not b else "B" if b and not a else "tie", "reason": "ZEBRA"})
@@ -83,6 +87,7 @@ def main(argv: list[str]) -> int:
             "num_turns": 1,
             "duration_ms": 1050,
             "usage": {"input_tokens": 10, "output_tokens": 5},
+            "permission_denials": [{"tool_name": "Bash"}] if "denied" in prompt and "<" not in prompt else [],
         }
     )
     for event in events:

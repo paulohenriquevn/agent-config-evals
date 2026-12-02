@@ -603,9 +603,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     def claude_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("-j", "--jobs", type=int, default=1, help="runs at the same time (default: 1)")
-        p.add_argument("--model", default=None, help="model alias or id passed to claude")
+        p.add_argument("--model", help="model alias or id passed to claude")
         p.add_argument("--timeout", type=float, default=300.0, help="seconds per run (default: 300)")
-        p.add_argument("--max-budget-usd", type=float, default=None, help="spending cap per claude run")
+        p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
         p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
         p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
@@ -647,7 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)"
     )
-    p.add_argument("--proposer-model", default=None, help="model that writes candidates (default: --model)")
+    p.add_argument("--proposer-model", help="model that writes candidates (default: --model)")
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.add_argument(
         "--neighbour",
@@ -666,7 +666,6 @@ def build_parser() -> argparse.ArgumentParser:
     arms.add_argument(
         "--baseline",
         metavar="DIR",
-        default=None,
         help="compare against another version of the same skill instead of no skill",
     )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
