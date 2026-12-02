@@ -34,11 +34,11 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
     saw_result = False
     last_text = ""
     for raw in lines:
-        raw = raw.strip()
-        if not raw:
+        line = raw.strip()
+        if not line:
             continue
         try:
-            event = json.loads(raw)
+            event = json.loads(line)
         except json.JSONDecodeError:
             continue  # the CLI may print a non-JSON warning line; it carries no eval data
         kind = event.get("type")

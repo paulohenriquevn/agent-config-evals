@@ -126,7 +126,8 @@ class OptimizeResult:
         if self.test_original is None or self.test_winner is None:
             return None
         pairs = [
-            (correct_runs(w), correct_runs(o)) for w, o in zip(self.test_winner.results, self.test_original.results)
+            (correct_runs(w), correct_runs(o))
+            for w, o in zip(self.test_winner.results, self.test_original.results, strict=True)
         ]
         return paired_bootstrap_diff_ci(pairs, seed=self.seed)
 
@@ -289,8 +290,12 @@ def run_optimize(
                 break
             expected_proposal = sum(proposal_costs) / len(proposal_costs) if proposal_costs else 0.0
             if spent + expected_proposal + per_run * len(dev) * n + test_reserve > max_cost_usd:
-                stop = f"cost cap: ${spent:.4f} spent, the next candidate and the final test run would cross ${max_cost_usd}"
+                stop = (
+                    f"cost cap: ${spent:.4f} spent, the next candidate and the final test run "
+                    f"would cross ${max_cost_usd}"
+                )
                 break
+            assert incumbent.dev is not None, "only measured candidates become the incumbent"
             prompt = PROPOSER_PROMPT.format(
                 name=skill.name,
                 description=incumbent.description,

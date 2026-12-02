@@ -113,9 +113,11 @@ def test_runner_sees_skill_only_in_with_arm(skill: Skill, tmp_path: Path) -> Non
     # The fake CLI reports a Skill call only when the project skill directory exists in its cwd.
     body = (
         "if [ -d .claude/skills/demo ]; then\n"
-        '  echo \'{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"demo"}}]}}\'\n'
+        '  echo \'{"type":"assistant","message":{"content":'
+        '[{"type":"tool_use","name":"Skill","input":{"skill":"demo"}}]}}\'\n'
         "fi\n"
-        'echo \'{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.001,"result":"done"}\'\n'
+        'echo \'{"type":"result","subtype":"success","is_error":false,"num_turns":1,'
+        '"total_cost_usd":0.001,"result":"done"}\'\n'
     )
     runner = ClaudeRunner(RunConfig(claude_bin=_fake_claude(tmp_path, body)))
     assert runner("hi", skill).fired("demo") is True
@@ -144,8 +146,10 @@ def test_allow_tools_grants_permission_not_only_unblocks() -> None:
 
 def test_parse_stream_counts_permission_denials() -> None:
     lines = [
-        '{"type": "result", "subtype": "success", "is_error": false, "result": "DENIED",'
-        ' "permission_denials": [{"tool_name": "Bash"}]}'
+        (
+            '{"type": "result", "subtype": "success", "is_error": false, "result": "DENIED",'
+            ' "permission_denials": [{"tool_name": "Bash"}]}'
+        )
     ]
     record = parse_stream(lines)
     assert record.permission_denials == ["Bash"]

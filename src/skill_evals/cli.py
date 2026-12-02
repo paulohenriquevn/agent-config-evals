@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,8 @@ from .evals import (
     LabeledAnswer,
     RegradeError,
     TriggerReport,
-    case_fingerprint,
+    case_files_hash,
+    case_prompt_hash,
     run_calibration,
     run_compare,
     run_regrade,
@@ -34,6 +36,7 @@ from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
 from .spec import (
+    OutcomeCase,
     Skill,
     SpecError,
     TriggerCase,
@@ -305,6 +308,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         baseline_skill=baseline_skill,
     )
     if baseline_skill is not None:
+        assert report.without_skill is not None, "a baseline version always runs the second arm"
         report.without_skill.name = "baseline"
     print_compare(report)
     data = report.to_dict()
@@ -326,9 +330,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return _report_exit(report)
 
 
-def _case_test_set(cases: list[Any]) -> str | None:
-    fingerprints = [case_fingerprint(case) for case in cases if case.split == "test"]
-    return _test_set_hash([(f["prompt_sha256"], f["files_sha256"]) for f in fingerprints])
+def _case_test_set(cases: list[OutcomeCase]) -> str | None:
+    test_cases = [case for case in cases if case.split == "test"]
+    return _test_set_hash([(case_prompt_hash(case), case_files_hash(case)) for case in test_cases])
 
 
 def cmd_regrade(args: argparse.Namespace) -> int:
@@ -410,7 +414,8 @@ def print_optimize(result: OptimizeResult) -> None:
     if interval is not None:
         value, low, high = interval
         print(
-            f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {result.verdict}"
+            f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]"
+            f"  verdict: {result.verdict}"
         )
     elif result.winner.index == 0:
         print("test: not run, since no candidate beat the original description on dev")
@@ -490,9 +495,12 @@ def cmd_optimize(args: argparse.Namespace) -> int:
 
 def _load_json(path: str) -> dict[str, Any]:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DiffError(f"cannot read report {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise DiffError(f"cannot read report {path}: not a JSON object")
+    return data
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
@@ -651,8 +659,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("compare", help="run outcome cases with and without the skill")
     run_options(p)
-    p.add_argument("--no-baseline", action="store_true", help="run only the arm with the skill")
-    p.add_argument(
+    arms = p.add_mutually_exclusive_group()
+    arms.add_argument("--no-baseline", action="store_true", help="run only the arm with the skill")
+    arms.add_argument(
         "--baseline",
         metavar="DIR",
         default=None,
@@ -687,8 +696,9 @@ def main(argv: list[str] | None = None) -> int:
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE
+    command: Callable[[argparse.Namespace], int] = args.func
     try:
-        return args.func(args)
+        return command(args)
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID

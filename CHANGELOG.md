@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `diff` reports a usage error, with exit code 2, when a report file is valid JSON but not an object, instead of crashing with a traceback (#33).
+- `compare` refuses `--no-baseline` together with `--baseline` before any run, instead of crashing after the runs (#34).
+
 ## [0.6.0] - 2026-12-02
 
 ### Added

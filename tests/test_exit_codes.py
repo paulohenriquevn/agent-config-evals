@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,21 @@ def test_regrade_exits_with_the_same_codes(
         str(tmp_path / "runs"),
     ]
     assert main(args) == expected
+
+
+def test_diff_of_a_report_that_is_not_a_json_object_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = tmp_path / "list.json"
+    report.write_text("[]")
+    assert main(["diff", str(report), str(report)]) == 2
+    assert "not a JSON object" in capsys.readouterr().err
+
+
+def test_compare_refuses_no_baseline_together_with_a_baseline_version(skill_dir: Path, tmp_path: Path) -> None:
+    # Without this check the run went ahead and crashed with an AttributeError on the missing arm.
+    old = tmp_path / "old" / "demo"
+    shutil.copytree(skill_dir, old)
+    with pytest.raises(SystemExit) as exc:
+        main(["compare", str(skill_dir), "--no-baseline", "--baseline", str(old), "--claude-bin", "x"])
+    assert exc.value.code == 2
