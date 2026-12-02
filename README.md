@@ -196,6 +196,18 @@ agreement 100%  kappa 1.00  errors 0  cost $0.0041
 
 The report lists every disagreement with the judge's reason. Six labels are enough to see the mechanism and far too few to trust a judge; grow the file with real answers you graded.
 
+## Hold back a test set
+
+Every edit you make after reading a result fits the skill a little more to the prompts you read. Mark some prompts and cases `split: test` and leave them out of that loop:
+
+```yaml
+- prompt: "Explain zebra-77 to me."
+  should_trigger: true
+  split: test
+```
+
+`triggers` and `compare` run the `dev` split unless you pass `--split test` or `--split all`; an item without `split` is `dev`. `validate` asks for a prompt that should fire and one that should not in each split that exists, and rejects the same prompt in both splits (case and spacing ignored). Each report records the split and a sha256 of the test prompts and files, and a run that shows test results counts how many earlier reports in `--out` already showed results on the same test set. Editing checks or dev items does not reset that count, since you have still seen those results. Run the test split once you have stopped changing the skill, and add new test prompts when you want a fresh look.
+
 ## Grade stored answers again
 
 A changed rubric or a new judge model does not need new agent runs. `regrade` grades the answers stored in a compare report with the skill's current checks and judges, and writes a new report next to the others; the source report is not touched.

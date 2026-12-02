@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `split: dev|test` on trigger prompts and cases, and `--split dev|test|all` on `triggers` and `compare` (default `dev`). `validate` needs both kinds of trigger in each split and rejects a prompt that is in both; reports record the split and count earlier looks at the same test set (#21).
 - `skill-evals regrade <compare.json> <skill>` grades the answers stored in a compare report with the current checks and judges, without running the agent, and refuses cases whose prompt or files changed (#19).
 - Compare reports record a sha256 of each case's prompt and files, the judge model, and per run the cost, turns, model and skills invoked (#19).
 - `known_good` and `known_bad` in a case: `validate` checks, without a model, that the correct answer passes every deterministic check and that each wrong answer fails one, and lists the wrong answers only a rubric could reject (#18).
@@ -16,6 +17,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - `compare` exits 3 when the verdict is `no clear difference`, 4 when it is `hurts` and 5 when every run of an arm errored; before, it exited 0 whatever the verdict (#20).
 - `validate` rejects unknown keys in `case.yaml` (#18).
+
+### Fixed
+
+- Two reports of the same command written in the same second no longer overwrite each other; report directories now carry microseconds (#25).
 
 ## [0.4.0] - 2026-12-02
 

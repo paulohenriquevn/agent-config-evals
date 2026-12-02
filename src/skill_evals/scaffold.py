@@ -33,6 +33,7 @@ checks:
 # known_good: "a correct answer; it must pass every check above except rubrics"
 # known_bad:
 #   - "a plausible wrong answer; a check must reject it"
+# split: test   # hold this case back from development; run it with `compare --split test`
 """
 
 
