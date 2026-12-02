@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `skill-evals optimize <skill> --max-cost-usd X` proposes descriptions from the misses on the dev trigger prompts, keeps one only when it makes more correct fire decisions on dev, and checks the winner once against the original on the test prompts, which the proposer never sees. It stops at an iteration limit, a patience limit, a required cost cap or a perfect dev score, and writes the winner next to the report without touching the skill (#29).
+- `triggers --split test` and `optimize` count each other's looks at the same trigger test set (#29).
+
 ## [0.5.0] - 2026-12-02
 
 ### Added

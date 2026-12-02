@@ -208,6 +208,22 @@ Every edit you make after reading a result fits the skill a little more to the p
 
 `triggers` and `compare` run the `dev` split unless you pass `--split test` or `--split all`; an item without `split` is `dev`. `validate` asks for a prompt that should fire and one that should not in each split that exists, and rejects the same prompt in both splits (case and spacing ignored). Each report records the split and a sha256 of the test prompts and files, and a run that shows test results counts how many earlier reports in `--out` already showed results on the same test set. Editing checks or dev items does not reset that count, since you have still seen those results. Run the test split once you have stopped changing the skill, and add new test prompts when you want a fresh look.
 
+## Search for a better description
+
+`optimize` writes and tests descriptions for you, on the `dev` trigger prompts, and checks the winner once on the `test` prompts:
+
+```sh
+uv run skill-evals optimize my-skill --max-cost-usd 1 -n 2 --model haiku
+```
+
+Each round, a proposer (one Claude call with no tools and no skills) reads the current description, the body of `SKILL.md`, the dev prompts it missed or fired on wrongly, and every earlier candidate with its score, and returns a new description with the hypothesis behind it. The candidate is measured on dev and replaces the current one only when it makes more correct fire decisions; a tie keeps what you have. The search stops at `--iterations` (default 5), after `--patience` measured candidates without a gain (default 2), when dev is all correct, or before a step would cross `--max-cost-usd`. The cap is required, includes the final test run from the start, and is enforced with the cost per run measured on the first round, so it holds as long as runs cost about the same.
+
+A candidate over 1024 characters, one already tried, or one that contains a dev prompt verbatim is rejected without a run. The proposer never sees a test prompt. When the winner differs from the original, both run on the test prompts once, paired by prompt, and the exit code follows `compare`: 0 when the winner does better on test, 3 when the difference is not clear or the original was kept, 4 when it does worse, 5 when no dev run could be graded. That run counts as a look at the test set.
+
+Your `SKILL.md` is not changed. The report directory gets `optimize.json` with every candidate, its parent, hypothesis, dev score and cost, plus `description.txt` and a `SKILL.md` with the winning description.
+
+On a copy of the example with a weak description, on 2026-12-02 with Claude Code 2.1.325 and Haiku, the first candidate went from 8/10 to 10/10 correct on dev by excluding the legacy `zebra-v1` service, for $0.07. Both descriptions got 8/8 on a test set that had no legacy prompt, so the verdict was `no clear difference`: the test set can only confirm a gain on the kind of prompt it contains. The winner also named `v1-200`, a token from a dev prompt; the verbatim check catches whole prompts only, and the test set is what catches a description fitted to dev.
+
 ## Grade stored answers again
 
 A changed rubric or a new judge model does not need new agent runs. `regrade` grades the answers stored in a compare report with the skill's current checks and judges, and writes a new report next to the others; the source report is not touched.
