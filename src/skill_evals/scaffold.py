@@ -61,8 +61,9 @@ def new_skill(root: Path, name: str, description: str) -> Path:
     # A JSON string is a valid YAML double-quoted scalar, with backslashes and line breaks escaped.
     quoted = json.dumps(description, ensure_ascii=False)
     (skill_dir / "SKILL.md").write_text(
-        SKILL_TEMPLATE.format(name=name, description=quoted, title=title), encoding="utf-8"
+        SKILL_TEMPLATE.format(name=name, description=quoted, title=title),
+        encoding="utf-8",  # pragma: no mutate (the default is UTF-8 on the hosts we test)
     )
-    (skill_dir / "evals" / "triggers.yaml").write_text(TRIGGERS_TEMPLATE, encoding="utf-8")
-    (case_dir / "case.yaml").write_text(CASE_TEMPLATE, encoding="utf-8")
+    (skill_dir / "evals" / "triggers.yaml").write_text(TRIGGERS_TEMPLATE, encoding="utf-8")  # pragma: no mutate (ASCII)
+    (case_dir / "case.yaml").write_text(CASE_TEMPLATE, encoding="utf-8")  # pragma: no mutate (ASCII)
     return skill_dir

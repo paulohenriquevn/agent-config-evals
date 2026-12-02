@@ -103,7 +103,7 @@ class ClaudeRunner:
         self.config = config or RunConfig()
 
     def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord:
-        with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:  # pragma: no mutate (name only)
             workdir = Path(tmp)
             prepare_workspace(workdir, skill, self.config.neighbours, files)
             cmd = build_command(prompt, self.config)

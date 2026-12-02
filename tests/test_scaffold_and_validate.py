@@ -180,3 +180,26 @@ def test_new_keeps_the_description_exactly(tmp_path: Path, description: str) -> 
     frontmatter = yaml.safe_load(text.split("---")[1])
     assert frontmatter["description"] == description
     assert read_frontmatter(tmp_path / "demo" / "SKILL.md")["description"] == description
+
+
+def test_new_skill_file_text(tmp_path: Path) -> None:
+    from skill_evals.scaffold import new_skill
+
+    skill_dir = new_skill(tmp_path, "code-review-pt", "Use para revisão de código")
+    assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == (
+        '---\nname: code-review-pt\ndescription: "Use para revisão de código"\n---\n\n# Code review pt\n\n'
+        "Write what the skill does, step by step. Keep it short: every line here is loaded\n"
+        "into the model's context each time the skill fires.\n"
+    )
+
+
+def test_new_skill_errors(tmp_path: Path) -> None:
+    from skill_evals.scaffold import ScaffoldError, new_skill
+
+    with pytest.raises(ScaffoldError) as exc:
+        new_skill(tmp_path, "demo", "  ")
+    assert str(exc.value) == "the description cannot be empty: it is what makes the skill trigger"
+    new_skill(tmp_path, "demo", "d")
+    with pytest.raises(ScaffoldError) as exc:
+        new_skill(tmp_path, "demo", "d")
+    assert str(exc.value) == f"{tmp_path / 'demo'} already exists"
