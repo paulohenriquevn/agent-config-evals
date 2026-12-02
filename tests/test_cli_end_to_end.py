@@ -405,3 +405,29 @@ def test_parser_defaults(argv: list[str], expected: dict[str, Any]) -> None:
 def test_counts_must_be_positive(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["triggers", "s", flag, "0"]) == 2
     assert capsys.readouterr().err == f"error: {flag} must be at least 1\n"
+
+
+def test_a_description_with_an_unquoted_colon_is_measured_like_claude_code_reads_it(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill_md = work / "demo" / "SKILL.md"
+    text = skill_md.read_text()
+    skill_md.write_text(
+        text.replace(
+            'description: "Use when the user asks for a demo."', "description: Use for a demo. Last stage: runs it"
+        )
+    )
+
+    code, stdout, stderr = run(capsys, "validate", str(work / "demo"))
+    assert (code, stdout.splitlines()[-1]) == (0, "ok")
+    expected = (
+        f"warning: {skill_md}: Claude Code reads it, strict YAML parsers do not "
+        "(frontmatter is not valid YAML: mapping values are not allowed here); quote the value"
+    )
+    assert stderr.splitlines() == [expected]
+
+    out = work / "runs"
+    code, _, _ = run(capsys, "triggers", str(work / "demo"), "--claude-bin", FAKE, "-n", "1", "--out", str(out))
+    assert code == 0
+    _, data = report(out, "triggers")
+    assert (data["skill"], data["recall"], data["precision"]) == ("demo", 1.0, 1.0)
