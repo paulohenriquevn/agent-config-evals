@@ -1,18 +1,20 @@
 """The eval loops: does the skill trigger, does it change the outcome, and does the judge agree with people."""
+
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-import hashlib
+from functools import partial
 from typing import Any, TypeVar
 
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
 from .runner import Runner
 from .spec import OutcomeCase, Skill, TriggerCase
-from .stats import paired_bootstrap_diff_ci, cohen_kappa, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
+from .stats import cohen_kappa, paired_bootstrap_diff_ci, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
 from .stream import RunRecord
 
 T = TypeVar("T")
@@ -326,12 +328,17 @@ class CompareReport:
         }
 
 
+def case_prompt_hash(case: OutcomeCase) -> str:
+    return hashlib.sha256(case.prompt.encode()).hexdigest()
+
+
+def case_files_hash(case: OutcomeCase) -> str | None:
+    return dir_hash(case.files) if case.files else None
+
+
 def case_fingerprint(case: OutcomeCase) -> dict[str, str | None]:
     """What the agent saw for a case. A stored answer can be graded again only while this holds."""
-    return {
-        "prompt_sha256": hashlib.sha256(case.prompt.encode()).hexdigest(),
-        "files_sha256": dir_hash(case.files) if case.files else None,
-    }
+    return {"prompt_sha256": case_prompt_hash(case), "files_sha256": case_files_hash(case)}
 
 
 def _ask(judge: PairJudge, criterion: str, a: str, b: str, reference: str | None) -> tuple[str, str, float]:
@@ -342,17 +349,18 @@ def _pairwise(
     case: OutcomeCase, with_runs: list[CaseResult], without_runs: list[CaseResult], judge: PairJudge, workers: int
 ) -> PairwiseResult:
     assert case.preference
-    result = PairwiseResult(case=case.name, criterion=case.preference)
+    criterion = case.preference
+    result = PairwiseResult(case=case.name, criterion=criterion)
     pairs = [
         (a.run.final_text, b.run.final_text)
-        for a, b in zip(with_runs, without_runs)
+        for a, b in zip(with_runs, without_runs, strict=True)
         if not a.run.is_error and not b.run.is_error
     ]
     # Each pair is judged twice with the positions swapped; a verdict counts only if it survives the swap.
-    jobs = []
+    jobs: list[Callable[[], tuple[str, str, float]]] = []
     for with_text, without_text in pairs:
-        jobs.append(lambda a=with_text, b=without_text: _ask(judge, case.preference, a, b, case.reference))
-        jobs.append(lambda a=with_text, b=without_text: _ask(judge, case.preference, b, a, case.reference))
+        jobs.append(partial(_ask, judge, criterion, with_text, without_text, case.reference))
+        jobs.append(partial(_ask, judge, criterion, without_text, with_text, case.reference))
 
     def safe(job: Callable[[], tuple[str, str, float]]) -> tuple[str, str, float] | None:
         try:
@@ -360,8 +368,8 @@ def _pairwise(
         except JudgeError:
             return None
 
-    verdicts = run_jobs([lambda job=job: safe(job) for job in jobs], workers)
-    for first, second in zip(verdicts[0::2], verdicts[1::2]):
+    verdicts = run_jobs([partial(safe, job) for job in jobs], workers)
+    for first, second in zip(verdicts[0::2], verdicts[1::2], strict=True):
         if first is None or second is None:
             result.errors += 1
             result.cost_usd += sum(v[2] for v in (first, second) if v is not None)
@@ -504,8 +512,11 @@ def run_regrade(
     if with_skill is None:
         raise RegradeError("the report has no with_skill arm")
     report = CompareReport(
-        str(source.get("skill")), with_skill, arm(source.get("without_skill"), "without_skill"),
-        int(source.get("seed") or 0), int(source.get("n") or 0),
+        str(source.get("skill")),
+        with_skill,
+        arm(source.get("without_skill"), "without_skill"),
+        int(source.get("seed") or 0),
+        int(source.get("n") or 0),
     )
     used = [current[name] for name in dict.fromkeys(r.case for r in with_skill.results)]
     report.case_fingerprints = {case.name: case_fingerprint(case) for case in used}
@@ -532,12 +543,12 @@ class CalibrationReport:
 
     def _decided(self) -> tuple[list[bool], list[bool]]:
         pairs = [(item.human, j) for item, j, _ in self.items if j is not None]
-        return [h for h, _ in pairs], [j for _, j in pairs]  # type: ignore[misc]
+        return [h for h, _ in pairs], [j for _, j in pairs]
 
     @property
     def agreement(self) -> float | None:
         human, judge = self._decided()
-        return rate(sum(h == j for h, j in zip(human, judge)), len(human))
+        return rate(sum(h == j for h, j in zip(human, judge, strict=True)), len(human))
 
     @property
     def kappa(self) -> float | None:
@@ -551,10 +562,10 @@ class CalibrationReport:
     def confusion(self) -> dict[str, int]:
         human, judge = self._decided()
         return {
-            "both_pass": sum(h and j for h, j in zip(human, judge)),
-            "both_fail": sum(not h and not j for h, j in zip(human, judge)),
-            "judge_pass_human_fail": sum(j and not h for h, j in zip(human, judge)),
-            "judge_fail_human_pass": sum(h and not j for h, j in zip(human, judge)),
+            "both_pass": sum(h and j for h, j in zip(human, judge, strict=True)),
+            "both_fail": sum(not h and not j for h, j in zip(human, judge, strict=True)),
+            "judge_pass_human_fail": sum(j and not h for h, j in zip(human, judge, strict=True)),
+            "judge_fail_human_pass": sum(h and not j for h, j in zip(human, judge, strict=True)),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -582,7 +593,7 @@ def run_calibration(items: list[LabeledAnswer], judge: Judge, workers: int = 1) 
         except JudgeError as exc:
             return None, f"judge error: {exc}", 0.0
 
-    graded = run_jobs([lambda item=item: grade(item) for item in items], workers)
-    report = CalibrationReport(items=[(item, g[0], g[1]) for item, g in zip(items, graded)])
+    graded = run_jobs([partial(grade, item) for item in items], workers)
+    report = CalibrationReport(items=[(item, g[0], g[1]) for item, g in zip(items, graded, strict=True)])
     report.cost_usd = sum(g[2] for g in graded)
     return report

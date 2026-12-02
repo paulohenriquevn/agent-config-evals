@@ -4,6 +4,7 @@ Claude Code shows every skill's description to the model up front, so the set ha
 modes that no single skill reveals: descriptions that together outgrow the space the CLI gives
 them, and descriptions so alike that the model cannot tell which skill a prompt is for.
 """
+
 from __future__ import annotations
 
 import math
@@ -22,9 +23,78 @@ DEFAULT_BUDGET_CHARS = 15_000
 DEFAULT_OVERLAP = 0.5
 
 _STOPWORDS = frozenset(
-    """a an and are as at be by for from has have in is it its of on or that the this to use used
-    user users when with will you your asks ask any about into than then them they what which who
-    o a os as de do da dos das e em um uma para por com que quando se no na nos nas ao use usar""".split()
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "has",
+        "have",
+        "in",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "use",
+        "used",
+        "user",
+        "users",
+        "when",
+        "with",
+        "will",
+        "you",
+        "your",
+        "asks",
+        "ask",
+        "any",
+        "about",
+        "into",
+        "than",
+        "then",
+        "them",
+        "they",
+        "what",
+        "which",
+        "who",
+        "o",
+        "a",
+        "os",
+        "as",
+        "de",
+        "do",
+        "da",
+        "dos",
+        "das",
+        "e",
+        "em",
+        "um",
+        "uma",
+        "para",
+        "por",
+        "com",
+        "que",
+        "quando",
+        "se",
+        "no",
+        "na",
+        "nos",
+        "nas",
+        "ao",
+        "use",
+        "usar",
+    ]
 )
 
 
@@ -84,7 +154,11 @@ def lint(skills: list[Skill], budget: int = DEFAULT_BUDGET_CHARS, overlap: float
         seen.setdefault(s.name, s.path)
         if len(s.description) > DESCRIPTION_MAX_CHARS:
             issues.append(
-                LintIssue("error", "description-length", f"{s.name}: {len(s.description)} chars, limit {DESCRIPTION_MAX_CHARS}")
+                LintIssue(
+                    "error",
+                    "description-length",
+                    f"{s.name}: {len(s.description)} chars, limit {DESCRIPTION_MAX_CHARS}",
+                )
             )
     total = sum(len(s.description) for s in skills)
     if total > budget:

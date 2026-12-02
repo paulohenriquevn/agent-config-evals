@@ -1,13 +1,17 @@
 """Checks on the final answer of a run: deterministic ones and an LLM judge."""
+
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .spec import Check, OutcomeCase, deterministic_check_passes
 from .stream import RunRecord
+
+if TYPE_CHECKING:
+    from .runner import Runner
 
 JUDGE_PROMPT = """You are grading an answer against a rubric. Do not use any tools.
 
@@ -90,7 +94,7 @@ class PairJudge(Protocol):
     def __call__(self, criterion: str, a: str, b: str, reference: str | None = None) -> tuple[str, str, float]: ...
 
 
-def _json_object(text: str) -> dict:
+def _json_object(text: str) -> dict[str, Any]:
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if not match:
         raise JudgeError(f"no JSON object in judge reply: {text[:200]!r}")
@@ -121,7 +125,7 @@ def parse_verdict(text: str) -> tuple[bool, str]:
 class ClaudeJudge:
     """Asks Claude, through the same runner and with no skill installed, to grade an answer."""
 
-    def __init__(self, runner) -> None:
+    def __init__(self, runner: Runner) -> None:
         self.runner = runner
 
     def __call__(self, rubric: str, answer: str, reference: str | None = None) -> tuple[bool, str, float]:
@@ -136,7 +140,7 @@ class ClaudeJudge:
 class ClaudePairJudge:
     """Asks Claude which of two answers better meets a criterion, without saying which used the skill."""
 
-    def __init__(self, runner) -> None:
+    def __init__(self, runner: Runner) -> None:
         self.runner = runner
 
     def __call__(self, criterion: str, a: str, b: str, reference: str | None = None) -> tuple[str, str, float]:

@@ -8,6 +8,7 @@ A skill directory looks like this:
         triggers.yaml              # prompts that should and should not fire the skill
         cases/<case-name>/case.yaml  # a prompt plus checks on the final answer
 """
+
 from __future__ import annotations
 
 import re
@@ -173,9 +174,15 @@ def validate(skill_dir: Path) -> list[ValidationIssue]:
     if not name:
         issues.append(ValidationIssue(str(skill_md), "name", "missing"))
     elif not is_valid_skill_name(str(name)):
-        issues.append(ValidationIssue(str(skill_md), "name", f"'{name}' must be kebab-case, at most {SKILL_NAME_MAX_LENGTH} characters"))
+        issues.append(
+            ValidationIssue(
+                str(skill_md), "name", f"'{name}' must be kebab-case, at most {SKILL_NAME_MAX_LENGTH} characters"
+            )
+        )
     elif name != skill_dir.name:
-        issues.append(ValidationIssue(str(skill_md), "name", f"'{name}' must match the directory name '{skill_dir.name}'"))
+        issues.append(
+            ValidationIssue(str(skill_md), "name", f"'{name}' must match the directory name '{skill_dir.name}'")
+        )
     if not meta.get("description"):
         issues.append(ValidationIssue(str(skill_md), "description", "missing"))
 
@@ -207,7 +214,9 @@ def _validate_triggers(path: Path) -> list[ValidationIssue]:
             if item["should_trigger"]:
                 issues.append(ValidationIssue(str(path), f"[{i}].owner", "only makes sense with should_trigger: false"))
             elif not isinstance(owner, str) or not is_valid_skill_name(owner):
-                issues.append(ValidationIssue(str(path), f"[{i}].owner", "must be the kebab-case name of another skill"))
+                issues.append(
+                    ValidationIssue(str(path), f"[{i}].owner", "must be the kebab-case name of another skill")
+                )
     items = [item for item in data if isinstance(item, dict) and item.get("split", DEFAULT_SPLIT) in SPLITS]
     present = sorted({item.get("split", DEFAULT_SPLIT) for item in items}) or [DEFAULT_SPLIT]
     for split in present:
@@ -216,9 +225,15 @@ def _validate_triggers(path: Path) -> list[ValidationIssue]:
         for wanted in (True, False):
             if wanted not in flags:
                 issues.append(
-                    ValidationIssue(str(path), "should_trigger", f"{where}needs at least one case with should_trigger: {str(wanted).lower()}")
+                    ValidationIssue(
+                        str(path),
+                        "should_trigger",
+                        f"{where}needs at least one case with should_trigger: {str(wanted).lower()}",
+                    )
                 )
-    issues.extend(_cross_split_duplicates(str(path), [(str(i.get("prompt", "")), i.get("split", DEFAULT_SPLIT)) for i in items]))
+    issues.extend(
+        _cross_split_duplicates(str(path), [(str(i.get("prompt", "")), i.get("split", DEFAULT_SPLIT)) for i in items])
+    )
     return issues
 
 
@@ -252,7 +267,9 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
             continue
         for key in data:
             if key not in CASE_KEYS:
-                issues.append(ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(CASE_KEYS)}"))
+                issues.append(
+                    ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(CASE_KEYS)}")
+                )
         if not str(data.get("prompt", "")).strip():
             issues.append(ValidationIssue(str(path), "prompt", "missing"))
         if data.get("split", DEFAULT_SPLIT) not in SPLITS:
@@ -263,7 +280,7 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
             if key in data and not _non_empty_string(data[key]):
                 issues.append(ValidationIssue(str(path), key, "must be a non-empty string"))
         known_bad = data.get("known_bad", [])
-        if not isinstance(known_bad, list) or not known_bad and "known_bad" in data:
+        if not isinstance(known_bad, list) or (not known_bad and "known_bad" in data):
             issues.append(ValidationIssue(str(path), "known_bad", "must be a non-empty list of answers"))
             known_bad = []
         for i, answer in enumerate(known_bad):
@@ -275,7 +292,9 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
             continue
         check_issues = [issue for i, check in enumerate(checks) for issue in _validate_check(path, i, check)]
         issues.extend(check_issues)
-        if not check_issues and not any(issue.field.startswith("known_") for issue in issues if issue.file == str(path)):
+        if not check_issues and not any(
+            issue.field.startswith("known_") for issue in issues if issue.file == str(path)
+        ):
             issues.extend(_validate_known_answers(path, _parse_checks(checks), data.get("known_good"), known_bad))
     issues.extend(_cross_split_duplicates(str(cases_dir), prompts))
     return issues
@@ -289,7 +308,9 @@ def _parse_checks(items: list[dict[str, str]]) -> list[Check]:
     return [Check(type=k, value=v) for item in items for k, v in item.items()]
 
 
-def _validate_known_answers(path: Path, checks: list[Check], known_good: str | None, known_bad: list[str]) -> list[ValidationIssue]:
+def _validate_known_answers(
+    path: Path, checks: list[Check], known_good: str | None, known_bad: list[str]
+) -> list[ValidationIssue]:
     """Grade the known answers with the deterministic checks, the part that needs no model."""
     offline = [(i, c) for i, c in enumerate(checks) if c.is_deterministic]
     has_rubric = len(offline) < len(checks)
@@ -297,10 +318,14 @@ def _validate_known_answers(path: Path, checks: list[Check], known_good: str | N
     if known_good is not None:
         for i, check in offline:
             if not deterministic_check_passes(check, known_good):
-                issues.append(ValidationIssue(str(path), "known_good", f"fails checks[{i}] ({check.type}: {check.value!r})"))
+                issues.append(
+                    ValidationIssue(str(path), "known_good", f"fails checks[{i}] ({check.type}: {check.value!r})")
+                )
     for j, answer in enumerate(known_bad):
         if all(deterministic_check_passes(c, answer) for _, c in offline) and not has_rubric:
-            issues.append(ValidationIssue(str(path), f"known_bad[{j}]", "passes every check, so the case cannot fail this answer"))
+            issues.append(
+                ValidationIssue(str(path), f"known_bad[{j}]", "passes every check, so the case cannot fail this answer")
+            )
     return issues
 
 
@@ -334,9 +359,11 @@ def _validate_check(path: Path, index: int, check: Any) -> list[ValidationIssue]
     where = f"checks[{index}]"
     if not isinstance(check, dict) or len(check) != 1:
         return [ValidationIssue(str(path), where, f"must be a single-key mapping, one of {', '.join(CHECK_TYPES)}")]
-    (kind, value), = check.items()
+    ((kind, value),) = check.items()
     if kind not in CHECK_TYPES:
-        return [ValidationIssue(str(path), where, f"unknown check type '{kind}', expected one of {', '.join(CHECK_TYPES)}")]
+        return [
+            ValidationIssue(str(path), where, f"unknown check type '{kind}', expected one of {', '.join(CHECK_TYPES)}")
+        ]
     if not isinstance(value, str) or not value.strip():
         return [ValidationIssue(str(path), f"{where}.{kind}", "must be a non-empty string")]
     if kind in ("regex", "not_regex"):

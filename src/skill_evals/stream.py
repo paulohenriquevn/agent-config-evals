@@ -1,4 +1,5 @@
 """Parse the `claude -p --output-format stream-json --verbose` event stream."""
+
 from __future__ import annotations
 
 import json
@@ -33,11 +34,11 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
     saw_result = False
     last_text = ""
     for raw in lines:
-        raw = raw.strip()
-        if not raw:
+        line = raw.strip()
+        if not line:
             continue
         try:
-            event = json.loads(raw)
+            event = json.loads(line)
         except json.JSONDecodeError:
             continue  # the CLI may print a non-JSON warning line; it carries no eval data
         kind = event.get("type")

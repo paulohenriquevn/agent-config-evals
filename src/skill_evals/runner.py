@@ -5,6 +5,7 @@ Isolation comes from two things: each run gets a fresh temporary directory, and
 the session. The "with" arm copies the skill into <tmp>/.claude/skills/<name>/;
 the "without" arm has no .claude directory at all.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -114,6 +115,7 @@ class ClaudeRunner:
                     capture_output=True,
                     text=True,
                     timeout=self.config.timeout_s,
+                    check=False,  # a failed run is read from its stream and exit code below, not raised
                 )
             except subprocess.TimeoutExpired:
                 return RunRecord(is_error=True, error="timeout")
@@ -129,7 +131,7 @@ class ClaudeRunner:
 def cli_version(claude_bin: str = "claude") -> str:
     """`claude --version`, or a note saying why it is unknown. Recorded in every report."""
     try:
-        proc = subprocess.run([claude_bin, "--version"], capture_output=True, text=True, timeout=30)
+        proc = subprocess.run([claude_bin, "--version"], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"unknown ({exc.__class__.__name__})"
     return proc.stdout.strip() or f"unknown (exit code {proc.returncode})"
