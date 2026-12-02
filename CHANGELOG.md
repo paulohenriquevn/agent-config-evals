@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-02
+
 ### Changed
 
 - `--claude-bin` has a help line, like every other option. (#43)
@@ -97,7 +99,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0

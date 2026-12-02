@@ -1,6 +1,6 @@
 [project]
 name = "skill-evals"
-version = "0.6.1"
+version = "0.6.2"
 description = "Create Claude Code skills with evals from the first file, and measure whether they trigger and whether they help."
 readme = "README.md"
 license = "Apache-2.0"
