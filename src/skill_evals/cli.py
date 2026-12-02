@@ -462,7 +462,6 @@ def cmd_optimize(args: argparse.Namespace) -> int:
     )
     print_optimize(result)
     data = result.to_dict()
-    data["skill"] = skill.name
     reports = [c.dev for c in result.candidates if c.dev] + [r for r in (result.test_original, result.test_winner) if r]
     data["meta"] = build_meta(
         "optimize",

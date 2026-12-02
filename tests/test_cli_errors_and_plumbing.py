@@ -464,3 +464,57 @@ def test_regrade_of_a_report_without_the_second_arm(work: Path, capsys: pytest.C
     assert (code, stderr) == (0, "")
     assert stdout.splitlines()[0].startswith("  with_skill     pass 100% (2/2)")
     assert data["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(0.02)
+
+
+def test_split_dev_can_be_named(work: Path) -> None:
+    assert cli.build_parser().parse_args(["triggers", "s", "--split", "dev"]).split == "dev"
+
+
+def test_diff_prints_one_line_per_change(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from skill_evals.receipt import diff_reports
+
+    old = {"meta": {"command": "triggers", "models": ["a"]}, "precision": 1.0, "recall": 1.0}
+    new = {"meta": {"command": "triggers", "models": ["b"]}, "precision": 0.5, "recall": 1.0}
+    (tmp_path / "old.json").write_text(json.dumps(old))
+    (tmp_path / "new.json").write_text(json.dumps(new))
+    code, stdout, _ = run(capsys, "diff", str(tmp_path / "old.json"), str(tmp_path / "new.json"))
+    assert (code, stdout) == (0, "\n".join(diff_reports(old, new)) + "\n")
+    assert len(stdout.splitlines()) == 3
+
+
+def test_regrade_writes_its_own_version_time_and_empty_errors(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from skill_evals import __version__
+
+    run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))
+    source, data = report(work / "runs", "compare")
+    data["meta"]["skill_evals_version"] = "0.0.1"
+    data["meta"]["created_at"] = "2000-01-01T00:00:00+00:00"
+    for arm in ("with_skill", "without_skill"):
+        for r in data[arm]["runs"]:
+            r.pop("error", None)
+    source.write_text(json.dumps(data))
+    run(capsys, *fake(work, "regrade", str(source), str(work / "demo")))
+    _, regraded = report(work / "runs", "regrade", "compare")
+    assert regraded["meta"]["skill_evals_version"] == __version__
+    assert regraded["meta"]["created_at"] != "2000-01-01T00:00:00+00:00"
+    assert {r["error"] for arm in ("with_skill", "without_skill") for r in regraded[arm]["runs"]} == {""}
+
+
+def test_optimize_whose_winner_is_worse_on_test_exits_4(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The proposed description mentions zebra, so it fires on test prompts about zebras that should not fire.
+    (work / "demo" / "evals" / "triggers.yaml").write_text(
+        OPTIMIZE_HELPS.replace(
+            '"the zebra code for the team"\n  should_trigger: true',
+            '"the zebra code for the team"\n  should_trigger: false',
+        )
+        .replace('"zebra code again"\n  should_trigger: true', '"zebra code again"\n  should_trigger: false')
+        .replace('"one more zebra code"\n  should_trigger: true', '"one more zebra code"\n  should_trigger: false')
+        .replace(
+            '"format this table"\n  should_trigger: false\n  split: test',
+            '"show the demo"\n  should_trigger: true\n  split: test',
+        )
+    )
+    argv = fake(work, "optimize", str(work / "demo"), "-n", "1", "--max-cost-usd", "1", "--iterations", "1")
+    code, _, stderr = run(capsys, *argv)
+    _, data = report(work / "runs", "optimize")
+    assert (code, stderr, data["test"]["verdict"]) == (4, "exit 4: hurts\n", "hurts")
