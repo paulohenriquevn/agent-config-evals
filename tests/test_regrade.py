@@ -152,7 +152,7 @@ def test_regrade_report_can_be_diffed_against_its_source(skill_dir: Path, tmp_pa
     _set_case(skill_dir)
     source = _source_report(skill_dir, tmp_path, {"demo": RunRecord(final_text="ZEBRA-OK-4419"), None: RunRecord(final_text="x")})
     _set_case(skill_dir, checks=[{"contains": "ZEBRA-OK-4419"}, {"contains": "healthy"}])
-    assert main(["regrade", str(source), str(skill_dir), *_no_claude(tmp_path)]) == 0
+    assert main(["regrade", str(source), str(skill_dir), *_no_claude(tmp_path)]) == 3  # both arms fail the new check: inconclusive
     (new,) = (tmp_path / "runs").glob("*-regrade/compare.json")
     capsys.readouterr()
 
@@ -171,8 +171,8 @@ def test_regrade_rejects_a_case_missing_from_the_suite(skill_dir: Path, tmp_path
 def test_regrade_of_a_regrade_keeps_the_original_agent_cost(skill_dir: Path, tmp_path: Path) -> None:
     _set_case(skill_dir)
     source = _source_report(skill_dir, tmp_path, {"demo": RunRecord(final_text="x", cost_usd=0.25), None: RunRecord(final_text="x", cost_usd=0.25)})
-    assert main(["regrade", str(source), str(skill_dir), *_no_claude(tmp_path)]) == 0
+    assert main(["regrade", str(source), str(skill_dir), *_no_claude(tmp_path)]) == 3  # both arms fail: inconclusive
     (first,) = (tmp_path / "runs").glob("*-regrade/compare.json")
     out = tmp_path / "second"
-    assert main(["regrade", str(first), str(skill_dir), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(out)]) == 0
+    assert main(["regrade", str(first), str(skill_dir), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(out)]) == 3
     assert _regraded(out)["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(1.0)

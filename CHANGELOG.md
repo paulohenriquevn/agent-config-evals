@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- `compare` exits 3 when the verdict is `no clear difference`, 4 when it is `hurts` and 5 when every run of an arm errored; before, it exited 0 whatever the verdict (#20).
 - `validate` rejects unknown keys in `case.yaml` (#18).
 
 ## [0.4.0] - 2026-12-02
