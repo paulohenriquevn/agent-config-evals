@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .spec import Check, OutcomeCase
+from .spec import Check, OutcomeCase, deterministic_check_passes
 from .stream import RunRecord
 
 JUDGE_PROMPT = """You are grading an answer against a rubric. Do not use any tools.
@@ -149,14 +149,8 @@ class ClaudePairJudge:
 
 
 def evaluate_check(check: Check, text: str, judge: Judge | None, reference: str | None = None) -> CheckResult:
-    if check.type == "contains":
-        return CheckResult(check, check.value in text)
-    if check.type == "not_contains":
-        return CheckResult(check, check.value not in text)
-    if check.type == "regex":
-        return CheckResult(check, re.search(check.value, text, re.MULTILINE) is not None)
-    if check.type == "not_regex":
-        return CheckResult(check, re.search(check.value, text, re.MULTILINE) is None)
+    if check.is_deterministic:
+        return CheckResult(check, deterministic_check_passes(check, text))
     if check.type == "rubric":
         if judge is None:
             return CheckResult(check, None, "no judge configured")

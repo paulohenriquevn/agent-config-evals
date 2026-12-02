@@ -138,6 +138,25 @@ cost $0.0237
 
 With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill, and `--baseline <dir>` compares against another version of the same skill, which is how you check that an edit helped.
 
+### Known answers
+
+A check that rejects the right answer grades every run as a failure, and one that accepts a wrong answer cannot fail anything. Write the answers you already know into the case and `validate` tests the checks against them, with no model call:
+
+```yaml
+known_good: "zebra-77 is documented as ZEBRA-OK-4419, which means the service is healthy."
+known_bad:
+  - "I could not find a zebra-77 status code in the documentation."
+  - "zebra-77 is ZEBRA-OK-4419, which means the service is down."
+```
+
+`known_good` must pass every `contains`, `not_contains`, `regex` and `not_regex` check, and each `known_bad` answer must fail at least one check. A wrong answer that only a `rubric` can reject is listed as unchecked, because `validate` runs no judge; grade those with `calibrate`. An unknown key in `case.yaml` is an error, so a typo cannot switch the check off.
+
+```
+known answers: 1 of 1 case(s) have known_good; 1 known_bad answer(s) checked offline
+note: 1 known_bad answer(s) pass every offline check and rely on a rubric; validate cannot run a judge, so grade them with `skill-evals calibrate`
+ok
+```
+
 A case that needs a project to work on ships it in `files/` next to `case.yaml`; the directory is copied into each run's working directory before the prompt.
 
 ## Check the judge against people

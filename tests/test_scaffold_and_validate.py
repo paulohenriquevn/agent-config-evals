@@ -88,3 +88,66 @@ def test_validate_rejects_invalid_regex(skill_dir: Path) -> None:
     path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
     path.write_text(yaml.safe_dump({"prompt": "p", "checks": [{"regex": "("}]}))
     assert any("invalid regex" in i.message for i in validate(skill_dir))
+
+
+def _write_case(skill_dir: Path, **fields: object) -> Path:
+    case = {"prompt": "What is the zebra-77 code?", "checks": [{"contains": "ZEBRA-OK-4419"}, {"not_contains": "not sure"}]}
+    case.update(fields)
+    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path.write_text(yaml.safe_dump(case))
+    return path
+
+
+def test_validate_accepts_known_answers_that_the_checks_tell_apart(skill_dir: Path) -> None:
+    _write_case(skill_dir, known_good="The code is ZEBRA-OK-4419.", known_bad=["I am not sure.", "ZEBRA-OK-4419, but I am not sure."])
+    assert validate(skill_dir) == []
+
+
+def test_validate_reports_known_good_that_fails_a_check(skill_dir: Path) -> None:
+    # The checks would fail a correct answer, so every run of this case is graded wrong.
+    _write_case(skill_dir, known_good="zebra-ok-4419")
+    issues = [i for i in validate(skill_dir) if i.field == "known_good"]
+    assert len(issues) == 1 and "checks[0]" in issues[0].message
+
+
+def test_validate_reports_known_bad_that_passes_every_check(skill_dir: Path) -> None:
+    # Nothing in the checks rejects this wrong answer, so the case cannot fail it.
+    _write_case(skill_dir, known_bad=["The code is ZEBRA-OK-4419 for every service."])
+    assert [i.field for i in validate(skill_dir)] == ["known_bad[0]"]
+
+
+def test_validate_leaves_known_bad_to_the_rubric_and_says_so(skill_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_case(
+        skill_dir,
+        checks=[{"contains": "ZEBRA-OK-4419"}, {"rubric": "Says the service is healthy."}],
+        known_good="ZEBRA-OK-4419: healthy.",
+        known_bad=["ZEBRA-OK-4419: the service is down."],
+    )
+    assert validate(skill_dir) == []
+    assert main(["validate", str(skill_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "1 known_bad answer(s) pass every offline check and rely on a rubric" in out
+
+
+def test_validate_rejects_unknown_case_keys(skill_dir: Path) -> None:
+    # A typo such as known_god would otherwise switch the offline check off without a word.
+    _write_case(skill_dir, known_god="ZEBRA-OK-4419")
+    issues = validate(skill_dir)
+    assert [i.field for i in issues] == ["known_god"]
+    assert "unknown key" in issues[0].message
+
+
+@pytest.mark.parametrize(("key", "value"), [("known_good", ""), ("known_good", 3), ("known_bad", "one answer"), ("known_bad", [""])])
+def test_validate_rejects_malformed_known_answers(skill_dir: Path, key: str, value: object) -> None:
+    _write_case(skill_dir, **{key: value})
+    assert any(i.field.startswith(key) for i in validate(skill_dir))
+
+
+def test_validate_summarizes_known_answer_coverage(skill_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_case(skill_dir, known_good="ZEBRA-OK-4419", known_bad=["not sure"])
+    other = skill_dir / "evals" / "cases" / "other" / "case.yaml"
+    other.parent.mkdir()
+    other.write_text(yaml.safe_dump({"prompt": "p", "checks": [{"contains": "x"}]}))
+    assert main(["validate", str(skill_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "known answers: 1 of 2 case(s) have known_good; 1 known_bad answer(s) checked offline" in out
