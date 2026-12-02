@@ -122,8 +122,8 @@ uv run skill-evals compare examples/zebra-probe -n 3 --model haiku -j 4 --neighb
 ```
 
 ```
-  with_skill     pass 100% (3/3)  pass^3 100%  errors 0  tokens in/out 36929/203  2.8s
-  without_skill  pass 0% (0/3)  pass^3 0%  errors 0  tokens in/out 52479/887  6.1s
+  with_skill     pass 100% (3/3)  finished 100% (3/3)  pass^3 100%  errors 0  tokens in/out 36929/203  2.8s
+  without_skill  pass 0% (0/3)  finished 0% (0/3)  pass^3 0%  errors 0  tokens in/out 52479/887  6.1s
 difference +100%  95% interval [+100%, +100%]  verdict: helps
   preference status-code: with skill won 3, lost 0, tied 0  win rate 100%
 cost $0.0237
@@ -131,9 +131,9 @@ cost $0.0237
 
 `compare` runs every case `-n` times with the skill and `-n` times without it and reports:
 
-- the pass rate per arm, and per case pass@1, pass@k (at least one of k runs passes) and pass^k (all k pass), with k = `-n`;
+- the pass rate per arm over every run, where a run that errors or times out counts as a failure, and next to it the rate over the runs that finished; per case pass@1, pass@k (at least one of k runs passes) and pass^k (all k pass), with k = `-n`;
 - mean input and output tokens, turns and wall time per arm, so you see what the skill costs in context;
-- the pass-rate difference with a percentile bootstrap interval (`--seed` makes it reproducible) and a verdict: `helps` when the whole interval is above zero, `hurts` when it is below, `no clear difference` otherwise. A skill whose baseline already passes shows up here as no clear difference;
+- the mean per-case difference with a percentile bootstrap interval (`--seed` makes it reproducible). The bootstrap resamples cases, keeping both arms of a case together, and resamples the repetitions inside each case, so `-n 10` on two cases is still evidence from two cases. Then a verdict: `helps` when the whole interval is above zero, `hurts` when it is below, `no clear difference` otherwise. A skill whose baseline already passes shows up here as no clear difference;
 - for cases with `preference`, a blind pairwise judgement. The judge sees the two answers as A and B without knowing which used the skill, and every pair is judged twice with the positions swapped. A win counts only when it survives the swap; a verdict that flips with the order counts as a tie.
 
 With a handful of runs the interval is wide or, as above, degenerate; it tells you how much the runs agreed, not how the skill behaves on prompts you did not write. `--no-baseline` runs only the arm with the skill, and `--baseline <dir>` compares against another version of the same skill, which is how you check that an edit helped.

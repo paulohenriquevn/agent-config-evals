@@ -65,23 +65,33 @@ def verdict(interval: tuple[float, float, float] | None) -> str:
     return "no clear difference"
 
 
-def bootstrap_diff_ci(
-    with_skill: list[bool],
-    without_skill: list[bool],
+def paired_bootstrap_diff_ci(
+    cases: Sequence[tuple[Sequence[bool], Sequence[bool]]],
     seed: int = 0,
     iterations: int = 10_000,
     confidence: float = 0.95,
 ) -> tuple[float, float, float]:
-    """Pass-rate difference (with minus without) and its percentile bootstrap interval."""
-    if not with_skill or not without_skill:
-        raise ValueError("both arms need at least one decided result")
+    """Mean per-case pass-rate difference (with minus without) and its percentile bootstrap interval.
+
+    Each case holds the repetitions of both arms. The bootstrap resamples cases with replacement,
+    keeping both arms of a case together, then resamples each arm's repetitions inside the case.
+    Repetitions add precision to a case; they never count as extra cases.
+    """
+    if not cases or any(not a or not b for a, b in cases):
+        raise ValueError("every case needs at least one result in each arm")
     rng = random.Random(seed)
-    observed = sum(with_skill) / len(with_skill) - sum(without_skill) / len(without_skill)
+
+    def mean(values: Sequence[bool]) -> float:
+        return sum(values) / len(values)
+
+    def resample(values: Sequence[bool]) -> float:
+        return sum(rng.choice(values) for _ in values) / len(values)
+
+    observed = sum(mean(a) - mean(b) for a, b in cases) / len(cases)
     diffs = []
     for _ in range(iterations):
-        a = [rng.choice(with_skill) for _ in with_skill]
-        b = [rng.choice(without_skill) for _ in without_skill]
-        diffs.append(sum(a) / len(a) - sum(b) / len(b))
+        picks = [cases[rng.randrange(len(cases))] for _ in cases]
+        diffs.append(sum(resample(a) - resample(b) for a, b in picks) / len(picks))
     diffs.sort()
     tail = (1 - confidence) / 2
     low = diffs[int(tail * iterations)]

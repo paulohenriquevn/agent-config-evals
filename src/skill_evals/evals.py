@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .runner import Runner
 from .spec import OutcomeCase, Skill, TriggerCase
-from .stats import bootstrap_diff_ci, cohen_kappa, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
+from .stats import paired_bootstrap_diff_ci, cohen_kappa, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
 from .stream import RunRecord
 
 T = TypeVar("T")
@@ -143,6 +143,21 @@ class ArmResults:
         return [r.passed for r in self.results if not r.is_error]
 
     @property
+    def admitted(self) -> list[bool]:
+        """Every run, with an errored or timed-out run counted as a failure."""
+        return [r.passed for r in self.results]
+
+    @property
+    def operational_pass_rate(self) -> float | None:
+        return rate(sum(self.admitted), len(self.admitted))
+
+    def admitted_by_case(self) -> dict[str, list[bool]]:
+        out: dict[str, list[bool]] = {}
+        for r in self.results:
+            out.setdefault(r.case, []).append(r.passed)
+        return out
+
+    @property
     def errors(self) -> int:
         return sum(r.is_error for r in self.results)
 
@@ -176,6 +191,9 @@ class ArmResults:
                 f"pass_hat_{k}": pass_hat_k(passed, k),
             }
         return {
+            "operational_pass_rate": self.operational_pass_rate,
+            "operational_pass_rate_ci95": _interval_dict(sum(self.admitted), len(self.admitted)),
+            "admitted": len(self.admitted),
             "pass_rate": self.pass_rate,
             "pass_rate_ci95": _interval_dict(sum(self.decided), len(self.decided)),
             "decided": len(self.decided),
@@ -250,9 +268,12 @@ class CompareReport:
     pairwise: list[PairwiseResult] = field(default_factory=list)
 
     def interval(self) -> tuple[float, float, float] | None:
-        if self.without_skill is None or not self.with_skill.decided or not self.without_skill.decided:
+        """Paired by case, over every admitted run: an error or timeout is a failure of its arm."""
+        if self.without_skill is None:
             return None
-        return bootstrap_diff_ci(self.with_skill.decided, self.without_skill.decided, seed=self.seed)
+        with_runs, without_runs = self.with_skill.admitted_by_case(), self.without_skill.admitted_by_case()
+        cases = [(with_runs[name], without_runs[name]) for name in with_runs if without_runs.get(name)]
+        return paired_bootstrap_diff_ci(cases, seed=self.seed) if cases else None
 
     @property
     def verdict(self) -> str:
@@ -281,7 +302,13 @@ class CompareReport:
             "without_skill": None if self.without_skill is None else self.without_skill.to_dict(self.n),
             "difference": None
             if interval is None
-            else {"value": interval[0], "ci95_low": interval[1], "ci95_high": interval[2]},
+            else {
+                "value": interval[0],
+                "ci95_low": interval[1],
+                "ci95_high": interval[2],
+                "method": "percentile bootstrap over cases, paired, repetitions resampled inside each case",
+                "counts_errors_as_failures": True,
+            },
             "verdict": self.verdict,
             "pairwise": [p.to_dict() for p in self.pairwise],
             "cost_usd": self.cost_usd,
