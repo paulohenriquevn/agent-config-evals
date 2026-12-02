@@ -1,6 +1,6 @@
 [project]
 name = "skill-evals"
-version = "0.6.1"
+version = "0.6.2"
 description = "Create Claude Code skills with evals from the first file, and measure whether they trigger and whether they help."
 readme = "README.md"
 license = "Apache-2.0"
@@ -12,6 +12,7 @@ skill-evals = "skill_evals.cli:main"
 
 [dependency-groups]
 dev = [
+    "mutmut>=3.10",
     "mypy>=1.13",
     "pytest>=8.0",
     "ruff>=0.8",
@@ -42,3 +43,9 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PLW", "ISC"]
 python_version = "3.11"
 strict = true
 files = ["src"]
+
+[tool.mutmut]
+source_paths = ["src/skill_evals/"]
+pytest_add_cli_args_test_selection = ["tests/"]
+also_copy = ["examples/"]
+pytest_add_cli_args = ["-m", "not live", "-x", "-q", "-p", "no:cacheprovider"]

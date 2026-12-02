@@ -81,7 +81,9 @@ def _delta(a: float | None, b: float | None) -> str:
     if a is None or b is None:
         return ""
     d = b - a
-    return "" if abs(d) < 1e-9 else f"  ({d:+.0%})"
+    if abs(d) < 1e-9:  # pragma: no mutate (< or <= at 1e-9 is the same)
+        return ""
+    return f"  ({d:+.0%})"
 
 
 def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:

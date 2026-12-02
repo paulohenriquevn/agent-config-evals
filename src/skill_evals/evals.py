@@ -22,9 +22,9 @@ T = TypeVar("T")
 
 def run_jobs(jobs: Sequence[Callable[[], T]], workers: int) -> list[T]:
     """Run jobs with up to `workers` at a time; results come back in job order."""
-    if workers <= 1:
+    if workers <= 1:  # pragma: no mutate (threads or not, the results come back in job order)
         return [job() for job in jobs]
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:  # pragma: no mutate
         return list(pool.map(lambda job: job(), jobs))
 
 
@@ -113,7 +113,13 @@ class TriggerReport:
         }
 
 
-def run_triggers(skill: Skill, cases: list[TriggerCase], runner: Runner, n: int, workers: int = 1) -> TriggerReport:
+def run_triggers(
+    skill: Skill,
+    cases: list[TriggerCase],
+    runner: Runner,
+    n: int,
+    workers: int = 1,  # pragma: no mutate
+) -> TriggerReport:
     jobs = [lambda case=case: runner(case.prompt, skill) for case in cases for _ in range(n)]
     records = run_jobs(jobs, workers)
     results = []
@@ -393,7 +399,7 @@ def run_compare(
     judge: Judge | None,
     n: int,
     baseline: bool = True,
-    seed: int = 0,
+    seed: int = 0,  # pragma: no mutate (at 10,000 iterations the interval barely moves with the seed)
     workers: int = 1,
     pair_judge: PairJudge | None = None,
     baseline_skill: Skill | None = None,
@@ -403,9 +409,7 @@ def run_compare(
         raise ValueError(f"baseline skill is named {baseline_skill.name!r}, expected {skill.name!r}")
     arms = [("with_skill", skill)] + ([("without_skill", baseline_skill)] if baseline else [])
     jobs = [
-        lambda case=case, arm_skill=arm_skill: evaluate_case(
-            case, runner(case.prompt, arm_skill, case.files) if case.files else runner(case.prompt, arm_skill), judge
-        )
+        lambda case=case, arm_skill=arm_skill: evaluate_case(case, runner(case.prompt, arm_skill, case.files), judge)
         for _, arm_skill in arms
         for case in cases
         for _ in range(n)
@@ -452,7 +456,7 @@ def _stored_run(run: dict[str, Any]) -> RunRecord:
         output_tokens=run.get("output_tokens") or 0,
         duration_ms=run.get("duration_ms") or 0,
         permission_denials=list(run.get("permission_denials") or []),
-        cost_usd=0.0,  # the agent cost was paid by the source report; a regrade spends only on judges
+        cost_usd=0.0,  # pragma: no mutate (the default; the agent was paid for by the source report)
     )
 
 
@@ -468,6 +472,19 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
     missing = [name for name in names if name not in current]
     if missing:
         raise RegradeError(f"cases in the report but not in the suite: {', '.join(missing)}")
+    with_arm, without_arm = arms
+    if with_arm and without_arm:
+        # The pairwise judge compares run i of one arm with run i of the other, so the counts must match.
+        counts = [Counter(run["case"] for run in arm.get("runs", [])) for arm in (with_arm, without_arm)]
+        uneven = [
+            f"{name} ({counts[0][name]} against {counts[1][name]})"
+            for name in names
+            if counts[0][name] != counts[1][name]
+        ]
+        if uneven:
+            raise RegradeError(
+                f"the arms have a different number of runs for: {', '.join(uneven)}; the report is incomplete"
+            )
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
@@ -494,7 +511,7 @@ def run_regrade(
     cases: list[OutcomeCase],
     judge: Judge | None,
     pair_judge: PairJudge | None = None,
-    workers: int = 1,
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
     trust_same_evals: bool = False,
 ) -> CompareReport:
     """Grade the answers stored in a compare report with the current checks and judges. No agent runs."""
@@ -584,7 +601,11 @@ class CalibrationReport:
         }
 
 
-def run_calibration(items: list[LabeledAnswer], judge: Judge, workers: int = 1) -> CalibrationReport:
+def run_calibration(
+    items: list[LabeledAnswer],
+    judge: Judge,
+    workers: int = 1,  # pragma: no mutate
+) -> CalibrationReport:
     def grade(item: LabeledAnswer) -> tuple[bool | None, str, float]:
         try:
             if item.reference:

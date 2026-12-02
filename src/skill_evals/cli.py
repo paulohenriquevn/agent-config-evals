@@ -68,12 +68,13 @@ def _pct(value: float | None) -> str:
 
 
 def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
-    # Microseconds keep two reports of one second apart; exist_ok=False makes a collision loud, never an overwrite.
+    # Microseconds keep two reports of one second apart; mkdir raises on a collision, so it is never an overwrite.
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
-    run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir.mkdir(parents=True)
     path = run_dir / f"{report_name or command}.json"
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     return path
 
 
@@ -97,10 +98,11 @@ def _record_test_exposure(
     if test_set is None:
         return
     earlier = 0
-    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")] if out_dir.is_dir() else []
+    # glob on a directory that does not exist yet finds nothing.
+    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")]
     for path in paths:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
         except (OSError, json.JSONDecodeError):
             continue
         if data.get("skill") == skill and (data.get("meta") or {}).get("test_set_sha256") == test_set:
@@ -123,7 +125,7 @@ def _trigger_test_set(triggers: list[TriggerCase]) -> str | None:
 
 
 def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
-    return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])
+    return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])  # pragma: no mutate
 
 
 def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = ()) -> RunConfig:
@@ -460,7 +462,6 @@ def cmd_optimize(args: argparse.Namespace) -> int:
     )
     print_optimize(result)
     data = result.to_dict()
-    data["skill"] = skill.name
     reports = [c.dev for c in result.candidates if c.dev] + [r for r in (result.test_original, result.test_winner) if r]
     data["meta"] = build_meta(
         "optimize",
@@ -478,12 +479,14 @@ def cmd_optimize(args: argparse.Namespace) -> int:
         data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, _trigger_test_set(test) if test_ran else None
     )
     path = _write_report(Path(args.out), "optimize", data)
-    (path.parent / "description.txt").write_text(result.winner.description + "\n", encoding="utf-8")
+    winner_file = path.parent / "description.txt"
+    winner_text = result.winner.description + "\n"
+    winner_file.write_text(winner_text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     with tempfile.TemporaryDirectory() as tmp:
         copy = with_description(skill.path, result.winner.description, Path(tmp) / skill.name)
         shutil.copyfile(copy / "SKILL.md", path.parent / "SKILL.md")
     print(f"report: {path}")
-    print(f"winner: {path.parent / 'description.txt'} (your SKILL.md was not changed)")
+    print(f"winner: {winner_file} (your SKILL.md was not changed)")
     if result.dev_all_errored:
         print("error: every dev run errored; see the report for the errors", file=sys.stderr)
         return EXIT_INFRASTRUCTURE
@@ -495,7 +498,7 @@ def cmd_optimize(args: argparse.Namespace) -> int:
 
 def _load_json(path: str) -> dict[str, Any]:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
     except (OSError, json.JSONDecodeError) as exc:
         raise DiffError(f"cannot read report {path}: {exc}") from exc
     if not isinstance(data, dict):
@@ -516,7 +519,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
 def load_labels(path: Path) -> list[LabeledAnswer]:
     """A YAML list of {rubric, answer, human: pass|fail, note?}."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
     except (OSError, yaml.YAMLError) as exc:
         raise SpecError(f"{path}: {exc}") from exc
     if not isinstance(data, list) or not data:
@@ -601,10 +604,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     def claude_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("-j", "--jobs", type=int, default=1, help="runs at the same time (default: 1)")
-        p.add_argument("--model", default=None, help="model alias or id passed to claude")
+        p.add_argument("--model", help="model alias or id passed to claude")
         p.add_argument("--timeout", type=float, default=300.0, help="seconds per run (default: 300)")
-        p.add_argument("--max-budget-usd", type=float, default=None, help="spending cap per claude run")
-        p.add_argument("--claude-bin", default="claude")
+        p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
+        p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
         p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
     def run_options(p: argparse.ArgumentParser) -> None:
@@ -645,7 +648,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)"
     )
-    p.add_argument("--proposer-model", default=None, help="model that writes candidates (default: --model)")
+    p.add_argument("--proposer-model", help="model that writes candidates (default: --model)")
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.add_argument(
         "--neighbour",
@@ -664,7 +667,6 @@ def build_parser() -> argparse.ArgumentParser:
     arms.add_argument(
         "--baseline",
         metavar="DIR",
-        default=None,
         help="compare against another version of the same skill instead of no skill",
     )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
@@ -692,7 +694,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    for flag, value in (("-n", getattr(args, "n", 1)), ("--jobs", getattr(args, "jobs", 1))):
+    # Commands without -n or --jobs default to a valid count, so these defaults never decide anything.
+    for flag, dest in (("-n", "n"), ("--jobs", "jobs")):
+        value = getattr(args, dest, 1)  # pragma: no mutate
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE

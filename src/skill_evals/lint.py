@@ -140,7 +140,8 @@ def _terms(text: str) -> Counter[str]:
 def similarity(a: str, b: str) -> float:
     """Cosine similarity of the descriptions' content words."""
     ta, tb = _terms(a), _terms(b)
-    dot = sum(ta[w] * tb[w] for w in ta.keys() & tb.keys())
+    common = ta.keys() & tb.keys()  # pragma: no mutate (a Counter gives 0 for a missing term)
+    dot = sum(ta[w] * tb[w] for w in common)
     norm = math.sqrt(sum(v * v for v in ta.values())) * math.sqrt(sum(v * v for v in tb.values()))
     return dot / norm if norm else 0.0
 

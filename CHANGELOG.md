@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-02
+
+### Changed
+
+- `--claude-bin` has a help line, like every other option. (#43)
+- Judge and proposer errors about an unreadable reply say "the reply" instead of "judge reply", since the proposer uses the same parser. (#40)
+
+### Fixed
+
+- `optimize` tells the proposer about dev prompts whose runs errored. Those runs count as wrong, and a prompt that should not fire and only errored used to leave the proposer with nothing to fix. (#40)
+- `new` keeps backslashes and line breaks in `--description`. A Windows path such as `C:\temp\new` used to come back from `SKILL.md` with a tab and a line break in it. (#39)
+- `regrade` stops with exit code 2 and says which cases are short when the two arms of a report hold a different number of runs per case. It used to crash with a `ValueError`. (#41)
+- `--baseline` and `--neighbour` pointing at a directory without `SKILL.md` report `error: <path>: cannot be read` and exit 1 instead of crashing with a traceback. (#42)
+
 ## [0.6.1] - 2026-12-02
 
 ### Fixed
@@ -85,7 +99,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0

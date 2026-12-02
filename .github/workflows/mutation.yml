@@ -1,0 +1,54 @@
+name: Mutation testing
+
+# A full run takes far longer than the tests, so it runs once a week and on demand, not on every pull request.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutmut:
+    name: Mutation testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Surviving mutants at the last full run (2026-12-02, Python 3.14, mutmut 3.10.0): 102 that change only
+      # text and 28 equivalent ones. A run above it means a change left code that no test checks; see the README.
+      MAX_SURVIVORS: "130"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          # MAX_SURVIVORS was measured on this version.
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - run: uv run mutmut run --max-children 4
+      - name: Compare the survivors with the last full run
+        run: |
+          uv run mutmut results > survivors.txt
+          # grep -c prints 0 and exits 1 when nothing survived; that is a pass, not an error.
+          survived=$(grep -c ': survived$' survivors.txt || true)
+          {
+            echo "## Mutation testing"
+            echo
+            echo "Surviving mutants: ${survived} (limit ${MAX_SURVIVORS})"
+            echo
+            echo '```'
+            cat survivors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$survived" -gt "$MAX_SURVIVORS" ]; then
+            echo "::error::${survived} mutants survived, more than the ${MAX_SURVIVORS} of the last full run"
+            exit 1
+          fi

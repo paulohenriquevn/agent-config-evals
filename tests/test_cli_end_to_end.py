@@ -1,0 +1,407 @@
+"""Every command through `main`, against a fake `claude` that answers the same way every time."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from skill_evals import __version__
+from skill_evals.cli import build_parser, main
+from skill_evals.receipt import tree_hash
+from skill_evals.scaffold import new_skill
+
+FAKE = str(Path(__file__).parent / "fake_claude.py")
+DISALLOWED = ["--disallowed-tools", "Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"]
+BASE_ARGS = ["--setting-sources", "project", "--output-format", "stream-json", "--verbose", "--no-session-persistence"]
+
+TRIGGERS = """\
+- prompt: "show me the demo"
+  should_trigger: true
+- prompt: "write a poem"
+  should_trigger: false
+- prompt: "run the demo for the team"
+  should_trigger: true
+  split: test
+- prompt: "format this table"
+  should_trigger: false
+  split: test
+"""
+
+CASE = """\
+prompt: "Give me the demo code."
+checks:
+  - contains: "ZEBRA"
+  - rubric: "Names the zebra code."
+preference: "Prefer the answer that names the code."
+"""
+
+
+@pytest.fixture
+def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "log.jsonl"))
+    skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
+    (skill / "evals" / "triggers.yaml").write_text(TRIGGERS)
+    (skill / "evals" / "cases" / "example" / "case.yaml").write_text(CASE)
+    new_skill(tmp_path, "helper", "Use when formatting tables.")
+    return tmp_path
+
+
+def calls(work: Path) -> list[dict[str, Any]]:
+    path = work / "log.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def report(out: Path, command: str, name: str | None = None) -> tuple[Path, dict[str, Any]]:
+    (path,) = out.glob(f"*-{command}/{name or command}.json")
+    return path, json.loads(path.read_text())
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    code = main(list(argv))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_triggers_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    code, stdout, stderr = run(
+        capsys,
+        "triggers",
+        str(work / "demo"),
+        "-n",
+        "2",
+        "--claude-bin",
+        FAKE,
+        "--out",
+        str(out),
+        "--neighbour",
+        str(work / "helper"),
+        "--model",
+        "haiku",
+        "--max-budget-usd",
+        "0.5",
+        "--allow-tools",
+        "Bash",
+    )
+    path, data = report(out, "triggers")
+    assert (code, stderr) == (0, "")
+    assert stdout.splitlines() == [
+        "  [fire] 2/2 fired  show me the demo",
+        "  [skip] 0/2 fired  write a poem",
+        "precision 100%  recall 100%  errors 0  cost $0.0400",
+        f"report: {path}",
+    ]
+    meta = data["meta"]
+    assert (meta["command"], meta["claude_cli"], meta["models"]) == ("triggers", "9.9.9 (Fake Claude)", ["fake-model"])
+    assert (meta["neighbours"], meta["n"], meta["split"], meta["seed"]) == (["helper"], 2, "dev", None)
+    # A dev run shows nothing from the test set.
+    assert (meta["test_set_sha256"], meta["test_exposures_before"]) == (None, None)
+    assert meta["skill_sha256"] == tree_hash(work / "demo", include_evals=False)
+    log = calls(work)
+    assert len(log) == 4
+    assert {tuple(c["skills"]) for c in log} == {("demo", "helper")}
+    assert log[0]["argv"] == [
+        "-p",
+        "show me the demo",
+        *BASE_ARGS,
+        "--disallowed-tools",
+        "Write",
+        "Edit",
+        "NotebookEdit",
+        "WebFetch",
+        "WebSearch",
+        "--allowedTools",
+        "Bash",
+        "--model",
+        "haiku",
+        "--max-budget-usd",
+        "0.5",
+    ]
+
+
+def test_triggers_on_the_test_split_warns_on_the_second_look(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    argv = ["triggers", str(work / "demo"), "-n", "1", "--split", "test", "--claude-bin", FAKE, "--out", str(out)]
+    assert run(capsys, *argv)[2] == ""
+    code, stdout, stderr = run(capsys, *argv)
+    assert code == 0
+    assert "  [fire] 1/1 fired  run the demo for the team" in stdout.splitlines()
+    assert stderr == (
+        f"warning: 1 earlier report(s) in {out} already showed results on this test set; "
+        "each look makes it less independent of the choices made after it\n"
+    )
+    exposures = sorted(json.loads(p.read_text())["meta"]["test_exposures_before"] for p in out.glob("*/triggers.json"))
+    assert exposures == [0, 1]
+
+
+def test_compare_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    code, stdout, stderr = run(
+        capsys, "compare", str(work / "demo"), "-n", "2", "--claude-bin", FAKE, "--out", str(out), "--seed", "3"
+    )
+    path, data = report(out, "compare")
+    assert (code, stderr) == (0, "")
+    assert stdout.splitlines() == [
+        "  with_skill     pass 100% (2/2)  finished 100% (2/2)  pass^2 100%  errors 0  tokens in/out 10/5  1.1s",
+        "  without_skill  pass 0% (0/2)  finished 0% (0/2)  pass^2 0%  errors 0  tokens in/out 10/5  1.1s",
+        "difference +100%  95% interval [+100%, +100%]  verdict: helps",
+        "  preference example: with skill won 2, lost 0, tied 0  win rate 100%",
+        "cost $0.1200",
+        f"report: {path}",
+    ]
+    meta = data["meta"]
+    assert (meta["command"], meta["seed"], meta["judge_model"], meta["split"]) == ("compare", 3, None, "dev")
+    assert (meta["test_set_sha256"], meta["test_exposures_before"]) == (None, None)
+    assert "baseline_skill_sha256" not in meta
+    judge_calls = [c for c in calls(work) if "<rubric>" in c["argv"][1] or "<criterion>" in c["argv"][1]]
+    assert judge_calls
+    for c in judge_calls:
+        assert c["argv"][2:] == [*BASE_ARGS, "--tools", ""]
+        assert c["skills"] == []
+
+
+def test_compare_against_a_baseline_version(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    old = new_skill(work / "old", "demo", "Use when the user asks for an old demo.")
+    out = work / "runs"
+    argv = ["compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out), "--baseline", str(old)]
+    code, stdout, _ = run(capsys, *argv, "--model", "sonnet")
+    _, data = report(out, "compare")
+    # The fake calls the skill named demo in both arms, so the versions tie.
+    assert code == 3
+    assert stdout.splitlines()[1].startswith("  baseline       pass 100% (1/1)")
+    assert data["meta"]["baseline_skill_sha256"] == tree_hash(old, include_evals=False)
+    assert data["meta"]["judge_model"] == "sonnet"
+
+
+def test_compare_without_baseline(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(work / "runs")]
+    code, stdout, stderr = run(capsys, *argv, "--no-baseline")
+    assert (code, stderr) == (0, "")
+    assert [line.split()[0] for line in stdout.splitlines()] == ["with_skill", "cost", "report:"]
+
+
+def test_regrade_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    run(capsys, "compare", str(work / "demo"), "-n", "2", "--claude-bin", FAKE, "--out", str(out))
+    source, _ = report(out, "compare")
+    code, stdout, stderr = run(
+        capsys, "regrade", str(source), str(work / "demo"), "--claude-bin", FAKE, "--out", str(out), "--model", "opus"
+    )
+    path, data = report(out, "regrade", "compare")
+    assert (code, stderr) == (0, "")
+    lines = stdout.splitlines()
+    assert lines[-3:] == [
+        "cost $0.0800",
+        f"answers reused from {source}; the cost above is the judges only",
+        f"report: {path}",
+    ]
+    meta = data["meta"]
+    assert (meta["command"], meta["judge_model"], meta["judge_cli"]) == ("compare", "opus", "9.9.9 (Fake Claude)")
+    assert meta["skill_evals_version"] == __version__
+    assert meta["created_at"].endswith("+00:00")
+    assert meta["regrade_of"]["report"] == str(source.resolve())
+    assert meta["regrade_of"]["agent_cost_usd"] == pytest.approx(0.04)
+    # A regrade of a regrade keeps the agent cost of the first run.
+    code, _, _ = run(capsys, "regrade", str(path), str(work / "demo"), "--claude-bin", FAKE, "--out", str(work / "r2"))
+    _, again = report(work / "r2", "regrade", "compare")
+    assert again["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(0.04)
+
+
+def test_regrade_refuses_other_reports(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    run(capsys, "triggers", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out))
+    triggers_report, _ = report(out, "triggers")
+    code, _, stderr = run(capsys, "regrade", str(triggers_report), str(work / "demo"), "--claude-bin", FAKE)
+    assert (code, stderr) == (2, f"error: {triggers_report} is not a compare report\n")
+    run(capsys, "compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out))
+    compare_report, _ = report(out, "compare")
+    code, _, stderr = run(capsys, "regrade", str(compare_report), str(work / "helper"), "--claude-bin", FAKE)
+    assert (code, stderr) == (2, f"error: {compare_report} is a report of skill 'demo', not 'helper'\n")
+
+
+def test_calibrate_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    labels = work / "labels.yaml"
+    labels.write_text(
+        "- {rubric: r, answer: ZEBRA-OK, human: pass}\n"
+        "- {rubric: r, answer: plain, human: fail, note: n, reference: ref}\n"
+        "- {rubric: r, answer: plain, human: pass}\n"
+    )
+    out = work / "runs"
+    code, stdout, _ = run(capsys, "calibrate", str(labels), "--claude-bin", FAKE, "--out", str(out), "--model", "m")
+    path, data = report(out, "calibrate")
+    assert code == 0
+    assert stdout.splitlines() == [
+        "agreement 67%  kappa 0.40  errors 0  cost $0.0300",
+        "  both pass 1  both fail 1  judge pass/human fail 0  judge fail/human pass 1",
+        f"report: {path}",
+    ]
+    assert data["meta"] == {"command": "calibrate", "claude_cli": "9.9.9 (Fake Claude)", "model": "m"}
+
+
+def test_optimize_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = work / "runs"
+    code, stdout, stderr = run(
+        capsys,
+        "optimize",
+        str(work / "demo"),
+        "-n",
+        "1",
+        "--claude-bin",
+        FAKE,
+        "--out",
+        str(out),
+        "--max-cost-usd",
+        "1",
+        "--iterations",
+        "1",
+        "--model",
+        "haiku",
+    )
+    path, data = report(out, "optimize")
+    lines = stdout.splitlines()
+    assert lines[0] == (
+        "dev 2 prompt(s) x 1 run(s) per candidate, up to 1 candidate(s); test 2 prompt(s) run once at the end; cap $1.0"
+    )
+    assert lines[-2:] == [
+        f"report: {path}",
+        f"winner: {path.parent / 'description.txt'} (your SKILL.md was not changed)",
+    ]
+    assert (path.parent / "description.txt").read_text() == data["winner"]["description"] + "\n"
+    assert data["winner"]["description"] in (path.parent / "SKILL.md").read_text()
+    assert (data["skill"], data["meta"]["proposer_model"], data["meta"]["max_cost_usd"]) == ("demo", "haiku", 1.0)
+    # The original description already scores 2/2 on dev, so nothing beats it and test never runs.
+    assert (code, data["winner"]["index"]) == (3, 0)
+    assert "test: not run, since no candidate beat the original description on dev" in lines
+    assert stderr == "exit 3: kept the original description\n"
+    assert data["meta"]["test_exposures_before"] is None
+    assert "stopped: dev all correct" in lines
+    assert not [c for c in calls(work) if c["argv"][1].startswith("You improve the description")]
+
+
+def test_optimize_finds_a_better_description(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The original description never mentions zebra, so the fake skips the second dev prompt until it does.
+    (work / "demo" / "evals" / "triggers.yaml").write_text(
+        '- prompt: "what is the zebra code?"\n  should_trigger: true\n' + TRIGGERS
+    )
+    out = work / "runs"
+    argv = ["optimize", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out), "--max-cost-usd", "1"]
+    code, stdout, stderr = run(capsys, *argv, "--model", "haiku", "--proposer-model", "opus", "--iterations", "1")
+    _, data = report(out, "optimize")
+    lines = stdout.splitlines()
+    assert lines[1:3] == [
+        "  [0] dev 2/3  'Use when the user asks for a demo.'",
+        " *[1] dev 3/3  'Use when the user asks for a demo or mentions zebra codes.'",
+    ]
+    # Both descriptions fire on both test prompts as expected, so test shows no difference.
+    assert lines[4].startswith("test: winner against original +0%")
+    assert (code, stderr) == (3, "exit 3: no clear difference\n")
+    assert (data["meta"]["proposer_model"], data["meta"]["test_exposures_before"]) == ("opus", 0)
+    assert data["meta"]["test_set_sha256"] is not None
+    proposer_calls = [c for c in calls(work) if c["argv"][1].startswith("You improve the description")]
+    assert [c["argv"][2:] for c in proposer_calls] == [[*BASE_ARGS, "--tools", "", "--model", "opus"]]
+    agent_calls = [c for c in calls(work) if c not in proposer_calls]
+    assert {tuple(c["argv"][-2:]) for c in agent_calls} == {("--model", "haiku")}
+
+
+def test_optimize_needs_both_splits(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (work / "demo" / "evals" / "triggers.yaml").write_text(TRIGGERS.split('- prompt: "run the demo')[0])
+    code, _, stderr = run(capsys, "optimize", str(work / "demo"), "--claude-bin", FAKE, "--max-cost-usd", "1")
+    assert code == 2
+    assert stderr.startswith("error: optimize needs dev trigger prompts and prompts marked split: test")
+
+
+def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, stdout, _ = run(capsys, "validate", str(work / "demo"))
+    assert (code, stdout.splitlines()) == (
+        0,
+        ["known answers: 0 of 1 case(s) have known_good; 0 known_bad answer(s) checked offline", "ok"],
+    )
+    code, stdout, _ = run(capsys, "lint", str(work / "demo"), str(work / "helper"), "--budget", "40")
+    assert code == 1
+    assert stdout.splitlines()[-1] == "2 skills, descriptions 61 / 40 chars; 1 error(s), 0 warning(s)"
+    code, stdout, _ = run(capsys, "new", "third", "--description", "Use when testing.", "--dir", str(work))
+    assert (code, stdout.splitlines()) == (
+        0,
+        [
+            f"created {work / 'third'}",
+            "next: replace the TODOs in SKILL.md and evals/, then run `skill-evals validate` on it",
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (
+            ["triggers", "s"],
+            {
+                "skill": "s",
+                "split": "dev",
+                "n": 3,
+                "jobs": 1,
+                "model": None,
+                "timeout": 300.0,
+                "max_budget_usd": None,
+                "claude_bin": "claude",
+                "out": "runs",
+                "neighbour": [],
+                "allow_tools": [],
+            },
+        ),
+        (
+            ["compare", "s"],
+            {
+                "skill": "s",
+                "split": "dev",
+                "n": 3,
+                "jobs": 1,
+                "model": None,
+                "timeout": 300.0,
+                "max_budget_usd": None,
+                "claude_bin": "claude",
+                "out": "runs",
+                "neighbour": [],
+                "allow_tools": [],
+                "no_baseline": False,
+                "baseline": None,
+                "seed": 0,
+            },
+        ),
+        (
+            ["optimize", "s", "--max-cost-usd", "2"],
+            {
+                "skill": "s",
+                "n": 3,
+                "jobs": 1,
+                "model": None,
+                "timeout": 300.0,
+                "max_budget_usd": None,
+                "claude_bin": "claude",
+                "out": "runs",
+                "max_cost_usd": 2.0,
+                "iterations": 5,
+                "patience": 2,
+                "proposer_model": None,
+                "seed": 0,
+                "neighbour": [],
+                "allow_tools": [],
+            },
+        ),
+        (["new", "x", "--description", "d"], {"name": "x", "description": "d", "dir": "."}),
+        (["lint", "a"], {"dirs": ["a"], "budget": 15_000, "overlap": 0.5, "strict": False}),
+        (["diff", "a", "b"], {"old": "a", "new": "b"}),
+    ],
+)
+def test_parser_defaults(argv: list[str], expected: dict[str, Any]) -> None:
+    values = vars(build_parser().parse_args(argv))
+    values.pop("func")
+    assert values == {"command": argv[0], **expected}
+
+
+@pytest.mark.parametrize("flag", ["-n", "--jobs"])
+def test_counts_must_be_positive(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["triggers", "s", flag, "0"]) == 2
+    assert capsys.readouterr().err == f"error: {flag} must be at least 1\n"
