@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `skill-evals regrade <compare.json> <skill>` grades the answers stored in a compare report with the current checks and judges, without running the agent, and refuses cases whose prompt or files changed (#19).
+- Compare reports record a sha256 of each case's prompt and files, the judge model, and per run the cost, turns, model and skills invoked (#19).
 - `known_good` and `known_bad` in a case: `validate` checks, without a model, that the correct answer passes every deterministic check and that each wrong answer fails one, and lists the wrong answers only a rubric could reject (#18).
 
 ### Changed

@@ -181,6 +181,16 @@ agreement 100%  kappa 1.00  errors 0  cost $0.0041
 
 The report lists every disagreement with the judge's reason. Six labels are enough to see the mechanism and far too few to trust a judge; grow the file with real answers you graded.
 
+## Grade stored answers again
+
+A changed rubric or a new judge model does not need new agent runs. `regrade` grades the answers stored in a compare report with the skill's current checks and judges, and writes a new report next to the others; the source report is not touched.
+
+```sh
+uv run skill-evals regrade runs/<timestamp>-compare/compare.json examples/zebra-probe --model sonnet
+```
+
+Only the judge calls cost anything, so the effect of a new grader is not mixed with the agent's run-to-run variance. A stored answer was written for one prompt and one set of `files/`, so each report records a sha256 of both per case, and `regrade` refuses a case whose prompt or files changed since. A report from before 0.5.0 has no such record and is accepted only while `evals/` is byte-identical to the one that produced it. The new report keeps the source's `meta`, adds `judge_model`, `evals_sha256` and a `regrade_of` block with the source's sha256 and agent cost, and `diff` compares the two.
+
 ## Compare two runs
 
 Each command writes a JSON report under `runs/<timestamp>-<command>/` with every run's final answer, check results, tokens and cost, plus a `meta` block: skill-evals and Claude Code versions, the model seen in the stream, sha256 of the skill without `evals/` and of `evals/` alone, neighbours, `-n` and seed.

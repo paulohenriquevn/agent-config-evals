@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -12,7 +13,17 @@ from . import __version__
 import yaml
 
 from .checks import ClaudeJudge, ClaudePairJudge
-from .evals import CalibrationReport, CompareReport, LabeledAnswer, TriggerReport, run_calibration, run_compare, run_triggers
+from .evals import (
+    CalibrationReport,
+    CompareReport,
+    LabeledAnswer,
+    RegradeError,
+    TriggerReport,
+    run_calibration,
+    run_compare,
+    run_regrade,
+    run_triggers,
+)
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .receipt import DiffError, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
@@ -35,11 +46,11 @@ def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
-def _write_report(out_dir: Path, command: str, data: dict[str, Any]) -> Path:
+def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir = out_dir / f"{stamp}-{command}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    path = run_dir / f"{command}.json"
+    path = run_dir / f"{report_name or command}.json"
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return path
 
@@ -226,9 +237,68 @@ def cmd_compare(args: argparse.Namespace) -> int:
         seed=args.seed,
         neighbours=[s.name for s in neighbours],
     )
+    data["meta"]["judge_model"] = args.model
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
+    return EXIT_OK
+
+
+def cmd_regrade(args: argparse.Namespace) -> int:
+    try:
+        source = _load_json(args.report)
+        skill = load_skill(Path(args.skill))
+    except DiffError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except SpecError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    source_meta = source.get("meta") or {}
+    if source_meta.get("command") != "compare":
+        print(f"error: {args.report} is not a compare report", file=sys.stderr)
+        return EXIT_USAGE
+    if source.get("skill") != skill.name:
+        print(f"error: {args.report} is a report of skill {source.get('skill')!r}, not {skill.name!r}", file=sys.stderr)
+        return EXIT_USAGE
+    evals_now = tree_hash(skill.path, include_evals=True)
+    judge_runner = _judge_runner(args)
+    try:
+        report = run_regrade(
+            source,
+            load_cases(skill.path),
+            ClaudeJudge(judge_runner),
+            pair_judge=ClaudePairJudge(judge_runner),
+            workers=args.jobs,
+            trust_same_evals=source_meta.get("evals_sha256") == evals_now,
+        )
+    except RegradeError as exc:
+        print(f"error: cannot regrade {args.report}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print_compare(report)
+    print(f"answers reused from {args.report}; the cost above is the judges only")
+    data = report.to_dict()
+    source_bytes = Path(args.report).read_bytes()
+    data["meta"] = {
+        **source_meta,
+        "skill_evals_version": __version__,
+        "evals_sha256": evals_now,
+        "judge_model": args.model,
+        "judge_cli": cli_version(args.claude_bin),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "regrade_of": {
+            "report": str(Path(args.report).resolve()),
+            "report_sha256": hashlib.sha256(source_bytes).hexdigest(),
+            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
+            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
+            or sum(
+                run.get("cost_usd") or 0.0
+                for arm in ("with_skill", "without_skill")
+                for run in (source.get(arm) or {}).get("runs", [])
+            ),
+        },
+    }
+    print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
     return EXIT_OK
 
 
@@ -365,6 +435,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
+    p.add_argument("report", help="compare.json written by compare or regrade")
+    p.add_argument("skill", help="the skill directory whose current checks and judges grade the answers")
+    claude_options(p)
+    p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_regrade)
 
     p = sub.add_parser("diff", help="compare two reports of the same command")
     p.add_argument("old")
