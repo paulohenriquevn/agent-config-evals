@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""A stand-in for `claude -p` that answers the same way every time, for end-to-end CLI tests.
+
+- `--version` prints a fixed version.
+- A rubric judge passes an answer that contains ZEBRA.
+- A pairwise judge prefers the answer that contains ZEBRA, and calls a tie otherwise; it replies with no JSON
+  when the criterion mentions "unreadable".
+- The description proposer proposes $FAKE_CLAUDE_PROPOSAL, or a fixed description that mentions zebra.
+- An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
+  and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
+- An agent run with the skill `helper` installed calls it when the prompt mentions "table".
+- An agent run whose prompt mentions "crash" ends with an error result, and one that mentions "denied" reports
+  a denied tool call.
+
+Every call appends its arguments and the skills installed in its working directory to $FAKE_CLAUDE_LOG.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+PROPOSED = "Use when the user asks for a demo or mentions zebra codes."
+
+
+def between(text: str, tag: str) -> str:
+    match = re.search(rf"<{tag}>\n(.*?)\n</{tag}>", text, re.DOTALL)
+    return match.group(1) if match else ""
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["--version"]:
+        print("9.9.9 (Fake Claude)")
+        return 0
+    skills_dir = Path(".claude/skills")
+    installed = sorted(p.name for p in skills_dir.iterdir()) if skills_dir.is_dir() else []
+    log = os.environ.get("FAKE_CLAUDE_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"argv": argv, "skills": installed, "files": sorted(os.listdir("."))}) + "\n")
+
+    prompt = argv[argv.index("-p") + 1]
+    events: list[dict[str, object]] = [{"type": "system", "subtype": "init", "model": "fake-model"}]
+    if "<rubric>" in prompt:
+        answer = json.dumps({"pass": "ZEBRA" in between(prompt, "answer"), "reason": "checked for ZEBRA"})
+    elif "<criterion>" in prompt and "unreadable" in between(prompt, "criterion"):
+        answer = "no verdict here"
+    elif "<criterion>" in prompt:
+        a, b = "ZEBRA" in between(prompt, "answer_a"), "ZEBRA" in between(prompt, "answer_b")
+        answer = json.dumps({"winner": "A" if a and not b else "B" if b and not a else "tie", "reason": "ZEBRA"})
+    elif prompt.startswith("You improve the description"):
+        proposal = os.environ.get("FAKE_CLAUDE_PROPOSAL", PROPOSED)
+        answer = json.dumps({"description": proposal, "hypothesis": "name the zebra codes"})
+    elif "crash" in prompt:
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
+        return 0
+    elif "demo" in installed and (
+        "demo" in prompt or ("zebra" in prompt and "zebra" in (skills_dir / "demo" / "SKILL.md").read_text())
+    ):
+        events.append(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "demo"}}]},
+            }
+        )
+        answer = "ZEBRA-OK"
+    elif "helper" in installed and "table" in prompt:
+        events.append(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": "helper"}}]},
+            }
+        )
+        answer = "a table"
+    else:
+        answer = "a plain answer"
+    events.append(
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": answer,
+            "total_cost_usd": 0.01,
+            "num_turns": 1,
+            "duration_ms": 1050,
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+            "permission_denials": [{"tool_name": "Bash"}] if "denied" in prompt and "<" not in prompt else [],
+        }
+    )
+    for event in events:
+        print(json.dumps(event))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

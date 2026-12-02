@@ -27,17 +27,15 @@ def wilson_interval(successes: int, total: int, z: float = Z95) -> tuple[float, 
 def pass_at_k(results: Sequence[bool], k: int) -> float | None:
     """Chance that at least one of k runs drawn without replacement passes (Chen et al., 2021)."""
     n, c = len(results), sum(results)
-    if n == 0 or k < 1 or k > n:
+    if not 1 <= k <= n:
         return None
-    if n - c < k:
-        return 1.0
     return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
 def pass_hat_k(results: Sequence[bool], k: int) -> float | None:
     """Chance that all of k runs drawn without replacement pass (pass^k, as in tau-bench)."""
     n, c = len(results), sum(results)
-    if n == 0 or k < 1 or k > n:
+    if not 1 <= k <= n:
         return None
     return math.comb(c, k) / math.comb(n, k)
 
@@ -47,12 +45,27 @@ def cohen_kappa(a: Sequence[bool], b: Sequence[bool]) -> float | None:
     if len(a) != len(b) or not a:
         return None
     n = len(a)
-    observed = sum(x == y for x, y in zip(a, b, strict=True)) / n
+    pairs = zip(a, b, strict=True)  # pragma: no mutate (lengths checked above)
+    observed = sum(x == y for x, y in pairs) / n
     pa, pb = sum(a) / n, sum(b) / n
     expected = pa * pb + (1 - pa) * (1 - pb)
     if expected == 1:
         return None  # both raters gave a single label to everything; kappa is undefined
     return (observed - expected) / (1 - expected)
+
+
+def percentile_interval(sorted_values: Sequence[float], confidence: float) -> tuple[float, float]:
+    """The central `confidence` share of already sorted values, by the nearest-rank percentile."""
+    n = len(sorted_values)
+    tail = (1 - confidence) / 2
+
+    def rank(share: float) -> int:
+        # Round away float noise first: (1 - 0.9) / 2 * 100 is 4.999999999999999, and the rank is 5.
+        scaled = share * n
+        rounded = round(scaled, 9)  # pragma: no mutate (10 digits behaves the same)
+        return min(n - 1, int(rounded))
+
+    return sorted_values[rank(tail)], sorted_values[rank(1 - tail)]
 
 
 def verdict(interval: tuple[float, float, float] | None) -> str:
@@ -68,8 +81,9 @@ def verdict(interval: tuple[float, float, float] | None) -> str:
 
 def paired_bootstrap_diff_ci(
     cases: Sequence[tuple[Sequence[bool], Sequence[bool]]],
-    seed: int = 0,
-    iterations: int = 10_000,
+    # At 10,000 iterations the result barely moves with either default; tests check them on the signature.
+    seed: int = 0,  # pragma: no mutate
+    iterations: int = 10_000,  # pragma: no mutate
     confidence: float = 0.95,
 ) -> tuple[float, float, float]:
     """Mean per-case pass-rate difference (with minus without) and its percentile bootstrap interval.
@@ -93,8 +107,5 @@ def paired_bootstrap_diff_ci(
     for _ in range(iterations):
         picks = [cases[rng.randrange(len(cases))] for _ in cases]
         diffs.append(sum(resample(a) - resample(b) for a, b in picks) / len(picks))
-    diffs.sort()
-    tail = (1 - confidence) / 2
-    low = diffs[int(tail * iterations)]
-    high = diffs[min(iterations - 1, int((1 - tail) * iterations))]
+    low, high = percentile_interval(sorted(diffs), confidence)
     return observed, low, high

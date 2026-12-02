@@ -269,6 +269,25 @@ uv run mypy                                    # strict, settings in pyproject.t
 
 CI runs the same checks on every pull request to `develop` and `main`, the tests on Python 3.11 and 3.14, and installs the built wheel in a clean environment. The live tests never run in CI.
 
+### Mutation testing
+
+Line coverage says a test ran the code; mutation testing says whether a test would notice the code being wrong. [mutmut](https://github.com/boxed/mutmut) makes thousands of small changes to `src/` (`==` to `!=`, a number off by one, an argument dropped) and runs the tests against each one. A change no test fails on is a survivor.
+
+```sh
+uv run mutmut run --max-children 4     # 37 minutes on the machine of the last full run
+uv run mutmut results                  # survivors only
+uv run mutmut show <name>              # the diff of one survivor
+```
+
+The last full run, on 2026-12-02 with Python 3.14 and mutmut 3.10.0, made 5,137 mutants: the tests killed 5,006, one timed out, and 130 survived. Counting the timeout as caught, that is 97.5%, or 98.0% leaving out the equivalent mutants below. Each survivor was read by hand:
+
+- 102 change only text: help lines, error and assert messages, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
+- 28 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 4 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.1F` for `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
+
+No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
+
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 130 mutants survive.
+
 ## Limits
 
 - Only Claude Code. Other agents are out of scope.

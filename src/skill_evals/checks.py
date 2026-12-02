@@ -94,21 +94,21 @@ class PairJudge(Protocol):
     def __call__(self, criterion: str, a: str, b: str, reference: str | None = None) -> tuple[str, str, float]: ...
 
 
-def _json_object(text: str) -> dict[str, Any]:
+def parse_json_object(text: str) -> dict[str, Any]:
+    """The JSON object in a model reply, which may wrap it in prose. Shared by the judges and the proposer."""
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if not match:
-        raise JudgeError(f"no JSON object in judge reply: {text[:200]!r}")
+        raise JudgeError(f"no JSON object in the reply: {text[:200]!r}")
     try:
-        data = json.loads(match.group(0))
+        # Text that starts with '{', ends with '}' and parses is always an object.
+        data: dict[str, Any] = json.loads(match.group(0))
     except json.JSONDecodeError as exc:
-        raise JudgeError(f"judge reply is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise JudgeError(f"judge reply is not a JSON object: {text[:200]!r}")
+        raise JudgeError(f"the reply is not valid JSON: {exc}") from exc
     return data
 
 
 def parse_pair_verdict(text: str) -> tuple[str, str]:
-    data = _json_object(text)
+    data = parse_json_object(text)
     winner = data.get("winner")
     if winner not in ("A", "B", "tie"):
         raise JudgeError(f"judge reply has no winner A, B or tie: {text[:200]!r}")
@@ -116,7 +116,7 @@ def parse_pair_verdict(text: str) -> tuple[str, str]:
 
 
 def parse_verdict(text: str) -> tuple[bool, str]:
-    data = _json_object(text)
+    data = parse_json_object(text)
     if not isinstance(data.get("pass"), bool):
         raise JudgeError(f"judge reply has no boolean 'pass': {text[:200]!r}")
     return data["pass"], str(data.get("reason", ""))

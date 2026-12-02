@@ -103,7 +103,10 @@ def is_valid_skill_name(name: str) -> bool:
 
 
 def _frontmatter_block(skill_md: Path) -> str:
-    text = skill_md.read_text(encoding="utf-8")
+    try:
+        text = skill_md.read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host; CI runs on one)
+    except OSError as exc:
+        raise SpecError(f"{skill_md}: cannot be read: {exc.strerror}") from exc
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise SpecError(f"{skill_md}: missing frontmatter (the file must start with '---')")
@@ -153,7 +156,7 @@ def read_frontmatter(skill_md: Path) -> dict[str, Any]:
 
 def _load_yaml(path: Path) -> Any:
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (same on a UTF-8 host)
     except yaml.YAMLError as exc:
         raise SpecError(f"{path}: not valid YAML: {exc}") from exc
 
@@ -251,7 +254,7 @@ def _cross_split_duplicates(file: str, prompts: list[tuple[str, str]]) -> list[V
 
 
 def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
-    files = sorted(cases_dir.glob("*/case.yaml")) if cases_dir.is_dir() else []
+    files = sorted(cases_dir.glob("*/case.yaml"))
     if not files:
         return [ValidationIssue(str(cases_dir), "cases", "needs at least one <case-name>/case.yaml")]
     issues = []
