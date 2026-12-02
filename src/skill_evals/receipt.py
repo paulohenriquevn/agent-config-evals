@@ -91,9 +91,9 @@ def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     elif command == "compare":
         for arm in ("with_skill", "without_skill"):
             a, b = (old.get(arm) or {}), (new.get(arm) or {})
-            lines.append(
-                f"{arm:<14} {_pct(a.get('pass_rate'))} -> {_pct(b.get('pass_rate'))}{_delta(a.get('pass_rate'), b.get('pass_rate'))}"
-            )
+            # Reports before 0.4.0 have no operational rate; compare like with like.
+            key = "operational_pass_rate" if "operational_pass_rate" in a and "operational_pass_rate" in b else "pass_rate"
+            lines.append(f"{arm:<14} {_pct(a.get(key))} -> {_pct(b.get(key))}{_delta(a.get(key), b.get(key))}")
             for case, now in (b.get("cases") or {}).items():
                 was = (a.get("cases") or {}).get(case, {})
                 if was.get("pass_at_1") != now.get("pass_at_1"):

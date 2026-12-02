@@ -136,7 +136,8 @@ def print_compare(report: CompareReport) -> None:
         d = arm.to_dict(k)
         hat = [c[f"pass_hat_{k}"] for c in d["cases"].values() if c[f"pass_hat_{k}"] is not None]
         print(
-            f"  {arm.name:<14} pass {_pct(arm.pass_rate)} ({sum(arm.decided)}/{len(arm.decided)})"
+            f"  {arm.name:<14} pass {_pct(arm.operational_pass_rate)} ({sum(arm.admitted)}/{len(arm.admitted)})"
+            f"  finished {_pct(arm.pass_rate)} ({sum(arm.decided)}/{len(arm.decided)})"
             f"  pass^{k} {_pct(sum(hat) / len(hat) if hat else None)}  errors {arm.errors}"
             f"  tokens in/out {_num(d['mean_input_tokens'])}/{_num(d['mean_output_tokens'])}"
             f"  {_num(d['mean_duration_ms'] and d['mean_duration_ms'] / 1000, '.1f')}s"

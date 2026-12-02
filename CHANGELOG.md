@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Changed
+
+- `compare` counts a run that errors or times out as a failure of its arm in the pass rate and the verdict, and prints the rate over finished runs next to it; before, a version that timed out more often could tie with one that finished every run (#13).
+- The `compare` interval now comes from a bootstrap over cases, paired between the arms, with repetitions resampled inside each case; before, every repetition counted as an independent case and the interval came out too narrow (#14).
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
@@ -46,7 +53,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/paulohenriquevn/skill-evals/releases/tag/v0.1.0
