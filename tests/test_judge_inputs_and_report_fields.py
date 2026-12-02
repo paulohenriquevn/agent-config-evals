@@ -338,14 +338,13 @@ def test_compare_with_no_cases_has_no_interval(skill: Skill) -> None:
     assert run_compare(skill, [], _texts("x", "y"), None, 1).interval() is None
 
 
-def test_compare_interval_uses_the_report_seed(skill: Skill) -> None:
-    # Many cases with three runs each make the interval fine-grained enough to move with the seed.
-    cases = [OutcomeCase(f"c{i}", f"prompt {i}", [Check("contains", "GOOD")]) for i in range(60)]
+def test_compare_interval_uses_the_report_seed(skill: Skill, monkeypatch: pytest.MonkeyPatch) -> None:
+    seeds: list[object] = []
 
-    def answer(prompt: str, s: Skill | None) -> RunRecord:
-        i = int(prompt.split()[1])
-        return RunRecord(final_text="GOOD" if (i % 3 == 0) == (s is None) or i % 7 == 0 else "bad")
+    def bootstrap(cases: object, **kwargs: object) -> tuple[float, float, float]:
+        seeds.append(kwargs.get("seed", "not passed"))
+        return 0.0, 0.0, 0.0
 
-    by_seed = {seed: run_compare(skill, cases, FakeRunner(answer), None, 3, seed=seed).interval() for seed in (0, 5)}
-    assert by_seed[0] != by_seed[5]
-    assert run_compare(skill, cases, FakeRunner(answer), None, 3, seed=5).interval() == by_seed[5]
+    monkeypatch.setattr("skill_evals.evals.paired_bootstrap_diff_ci", bootstrap)
+    run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 1, seed=5).interval()
+    assert seeds == [5]
