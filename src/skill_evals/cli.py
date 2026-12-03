@@ -206,7 +206,8 @@ def cmd_lint(args: argparse.Namespace) -> int:
 def print_triggers(report: TriggerReport) -> None:
     for r in report.results:
         expected = "fire" if r.should_trigger else "skip"
-        err = f", {r.errors} error(s)" if r.errors else ""
+        reasons = ", ".join(f"{reason} {count}" for reason, count in r.error_reasons.most_common())
+        err = f", {r.errors} error(s) ({reasons})" if r.errors else ""
         owner = f", {r.owner} won {r.owner_fired}/{r.runs}" if r.owner else ""
         print(f"  [{expected}] {r.fired}/{r.runs} fired{owner}{err}  {r.prompt[:70]}")
     won, total = report.routing

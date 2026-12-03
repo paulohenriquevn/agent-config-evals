@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- `triggers` records why each run errored. Each prompt in the report has `error_reasons` (for example `{"error_max_budget_usd": 3}`), and the printed line names them. The report used to count errors with no reason, so a prompt whose runs all errored could not be debugged. (#53)
+
 ## [0.7.0] - 2026-12-02
 
 ### Changed
