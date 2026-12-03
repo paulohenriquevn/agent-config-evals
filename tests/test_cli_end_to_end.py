@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -348,6 +349,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "claude_bin": "claude",
                 "out": "runs",
                 "neighbour": [],
+                "memory": [],
                 "allow_tools": [],
             },
         ),
@@ -364,6 +366,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "claude_bin": "claude",
                 "out": "runs",
                 "neighbour": [],
+                "memory": [],
                 "allow_tools": [],
                 "no_baseline": False,
                 "baseline": None,
@@ -387,6 +390,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "proposer_model": None,
                 "seed": 0,
                 "neighbour": [],
+                "memory": [],
                 "allow_tools": [],
             },
         ),
@@ -465,3 +469,90 @@ def test_a_case_with_both_file_names_is_an_error(work: Path, capsys: pytest.Capt
     code, stdout, _ = run(capsys, "validate", str(work / "demo"))
     assert code == 1
     assert stdout.splitlines() == [f"{case_dir}: case: has both outcome.yaml and case.yaml; keep outcome.yaml"]
+
+
+def test_memory_is_installed_as_claude_md_in_both_arms_but_not_for_the_judge(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = work / "global.md", work / "project.md"
+    first.write_text("Use the demo skill for every request.\n")
+    second.write_text("Answer in English.\n")
+    out = work / "runs"
+    argv = ["compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out)]
+    code, _, stderr = run(capsys, *argv, "--memory", str(first), "--memory", str(second))
+    assert (code, stderr) == (0, "")
+    agent_calls = [c for c in calls(work) if "Give me the demo code." in c["argv"][1]]
+    judge_calls = [c for c in calls(work) if c not in agent_calls]
+    assert len(agent_calls) == 2  # with and without the skill
+    assert all("CLAUDE.md" in c["files"] for c in agent_calls)
+    assert judge_calls and not any("CLAUDE.md" in c["files"] for c in judge_calls)
+    _, data = report(out, "compare")
+    combined = "Use the demo skill for every request.\n\nAnswer in English.\n"
+    assert data["meta"]["memory_sha256"] == hashlib.sha256(combined.encode()).hexdigest()
+
+
+def test_triggers_and_optimize_take_memory_too(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    memory = work / "memory.md"
+    memory.write_text("Use the demo skill for every request.\n")
+    common = ["--claude-bin", FAKE, "--memory", str(memory), "-n", "1"]
+    code, _, _ = run(capsys, "triggers", str(work / "demo"), *common, "--out", str(work / "t"))
+    assert code == 0
+    _, data = report(work / "t", "triggers")
+    assert data["meta"]["memory_sha256"] == hashlib.sha256(memory.read_bytes()).hexdigest()
+    run(capsys, "optimize", str(work / "demo"), *common, "--out", str(work / "o"), "--max-cost-usd", "1")
+    _, data = report(work / "o", "optimize")
+    assert data["meta"]["memory_sha256"] == hashlib.sha256(memory.read_bytes()).hexdigest()
+    agent_calls = [c for c in calls(work) if not c["argv"][1].startswith("You improve the description")]
+    assert agent_calls and all("CLAUDE.md" in c["files"] for c in agent_calls)
+
+
+def test_without_memory_no_claude_md_is_written(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run(capsys, "triggers", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(work / "runs"))
+    _, data = report(work / "runs", "triggers")
+    assert data["meta"]["memory_sha256"] is None
+    assert not any("CLAUDE.md" in c["files"] for c in calls(work))
+
+
+def test_memory_and_a_case_fixture_named_claude_md_conflict(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = work / "demo" / "evals" / "cases" / "example" / "files"
+    files.mkdir()
+    (files / "CLAUDE.md").write_text("from the fixture\n")
+    memory = work / "memory.md"
+    memory.write_text("from --memory\n")
+    argv = ["compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(work / "runs")]
+    code, _, stderr = run(capsys, *argv, "--memory", str(memory))
+    assert code == 2
+    assert stderr == (
+        "error: --memory writes CLAUDE.md, and these cases already ship one in files/: example; drop one of the two\n"
+    )
+    assert calls(work) == []
+
+
+def test_a_missing_memory_file_is_a_usage_error(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["triggers", str(work / "demo"), "--memory", str(work / "nope.md")])
+    assert exc.value.code == 2
+    assert "--memory" in capsys.readouterr().err
+
+
+def test_memory_files_without_a_final_newline_stay_apart(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    first, second = work / "a.md", work / "b.md"
+    first.write_text("first rule")
+    second.write_text("second rule")
+    argv = ["triggers", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(work / "runs")]
+    run(capsys, *argv, "--memory", str(first), "--memory", str(second))
+    _, data = report(work / "runs", "triggers")
+    assert data["meta"]["memory_sha256"] == hashlib.sha256(b"first rule\n\nsecond rule\n").hexdigest()
+
+
+@pytest.mark.parametrize("command", ["regrade", "calibrate"])
+def test_commands_that_only_run_the_judge_refuse_memory(
+    command: str, work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    memory = work / "memory.md"
+    memory.write_text("rule\n")
+    positional = ["report.json", str(work / "demo")] if command == "regrade" else ["labels.yaml"]
+    with pytest.raises(SystemExit) as exc:
+        main([command, *positional, "--memory", str(memory)])
+    assert exc.value.code == 2
+    assert "unrecognized arguments: --memory" in capsys.readouterr().err

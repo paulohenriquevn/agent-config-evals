@@ -102,6 +102,14 @@ precision 100%  recall 100%  routing 2/2  errors 0  cost $0.0193
 
 The owner wins a run only when it fires and the skill under test does not. Neighbours are installed in both arms of `compare` too, so the baseline is the same environment minus one skill.
 
+### Memory files
+
+Some skills fire because a `CLAUDE.md` tells the agent to use them, not because of their description. `--memory <file>` writes the file as `CLAUDE.md` in every agent run of `triggers`, `compare` and `optimize`, in both arms; repeat it to join several files in order, for example a global memory and a project one. The judge and the description proposer never see it. The report meta records `memory_sha256`, and a case that ships its own `CLAUDE.md` in `files/` cannot run with `--memory`.
+
+```sh
+uv run skill-evals triggers my-skill -n 3 --model sonnet --memory ~/.claude/CLAUDE.md
+```
+
 ## Measure whether it helps
 
 A case is a prompt and the checks its final answer must pass:
@@ -238,7 +246,7 @@ Only the judge calls cost anything, so the effect of a new grader is not mixed w
 
 ## Compare two runs
 
-Each command writes a JSON report under `runs/<timestamp>-<command>/` with every run's final answer, check results, tokens and cost, plus a `meta` block: skill-evals and Claude Code versions, the model seen in the stream, sha256 of the skill without `evals/` and of `evals/` alone, neighbours, `-n` and seed.
+Each command writes a JSON report under `runs/<timestamp>-<command>/` with every run's final answer, check results, tokens and cost, plus a `meta` block: skill-evals and Claude Code versions, the model seen in the stream, sha256 of the skill without `evals/` and of `evals/` alone, neighbours, sha256 of the `--memory` files, `-n` and seed.
 
 ```sh
 uv run skill-evals diff runs/<old>/compare.json runs/<new>/compare.json

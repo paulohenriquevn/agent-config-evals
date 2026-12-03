@@ -40,6 +40,7 @@ def build_meta(
     n: int,
     seed: int | None = None,
     neighbours: Iterable[str] = (),
+    memory: str | None = None,
 ) -> dict[str, Any]:
     return {
         "command": command,
@@ -49,6 +50,7 @@ def build_meta(
         "skill_sha256": tree_hash(skill_dir, include_evals=False),
         "evals_sha256": tree_hash(skill_dir, include_evals=True),
         "neighbours": sorted(neighbours),
+        "memory_sha256": None if memory is None else hashlib.sha256(memory.encode()).hexdigest(),
         "n": n,
         "seed": seed,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -67,6 +69,7 @@ _META_KEYS = (
     "baseline_skill_sha256",
     "evals_sha256",
     "neighbours",
+    "memory_sha256",
     "n",
     "split",
     "test_set_sha256",

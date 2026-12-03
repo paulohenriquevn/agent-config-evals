@@ -130,7 +130,21 @@ def _neighbours(args: argparse.Namespace) -> tuple[Skill, ...]:
     return tuple(read_skill_definition(Path(d)) for d in getattr(args, "neighbour", None) or [])  # pragma: no mutate
 
 
-def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = ()) -> RunConfig:
+def _memory(args: argparse.Namespace) -> str | None:
+    """The --memory files joined in order, or None when there are none."""
+    if not args.memory:
+        return None
+    return "\n".join(text if text.endswith("\n") else text + "\n" for text in args.memory)
+
+
+def _memory_file(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise argparse.ArgumentTypeError(f"cannot read {path}: {exc.strerror or exc}") from exc
+
+
+def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = (), memory: str | None = None) -> RunConfig:
     return RunConfig(
         claude_bin=args.claude_bin,
         model=args.model,
@@ -138,6 +152,7 @@ def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = ()) -> Run
         max_budget_usd=args.max_budget_usd,
         allow_tools=tuple(args.allow_tools),
         neighbours=neighbours,
+        memory=memory,
     )
 
 
@@ -229,7 +244,8 @@ def cmd_triggers(args: argparse.Namespace) -> int:
         print(f"error: no trigger prompts in split {args.split!r}", file=sys.stderr)
         return EXIT_USAGE
     neighbours = _neighbours(args)
-    runner = ClaudeRunner(_config(args, neighbours))
+    memory = _memory(args)
+    runner = ClaudeRunner(_config(args, neighbours, memory))
     report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs)
     print_triggers(report)
     data = report.to_dict()
@@ -240,6 +256,7 @@ def cmd_triggers(args: argparse.Namespace) -> int:
         cli_version(args.claude_bin),
         args.n,
         neighbours=[s.name for s in neighbours],
+        memory=memory,
     )
     data["meta"]["split"] = args.split
     test_set = _trigger_test_set(triggers)
@@ -306,8 +323,17 @@ def cmd_compare(args: argparse.Namespace) -> int:
     if not cases:
         print(f"error: no cases in split {args.split!r}", file=sys.stderr)
         return EXIT_USAGE
+    memory = _memory(args)
+    shipped = [c.name for c in cases if c.files is not None and (c.files / "CLAUDE.md").exists()]
+    if memory is not None and shipped:
+        print(
+            "error: --memory writes CLAUDE.md, and these cases already ship one in files/: "
+            f"{', '.join(shipped)}; drop one of the two",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
     neighbours = _neighbours(args)
-    runner = ClaudeRunner(_config(args, neighbours))
+    runner = ClaudeRunner(_config(args, neighbours, memory))
     judge_runner = _judge_runner(args)
     report = run_compare(
         skill,
@@ -334,6 +360,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         args.n,
         seed=args.seed,
         neighbours=[s.name for s in neighbours],
+        memory=memory,
     )
     data["meta"]["judge_model"] = args.model
     data["meta"]["split"] = args.split
@@ -452,6 +479,7 @@ def cmd_optimize(args: argparse.Namespace) -> int:
         )
         return EXIT_USAGE
     neighbours = _neighbours(args)
+    memory = _memory(args)
     proposer_config = _config(args)
     proposer_config.no_tools = True
     proposer_config.model = args.proposer_model or args.model
@@ -463,7 +491,7 @@ def cmd_optimize(args: argparse.Namespace) -> int:
         skill,
         dev,
         test,
-        ClaudeRunner(_config(args, neighbours)),
+        ClaudeRunner(_config(args, neighbours, memory)),
         ClaudeProposer(ClaudeRunner(proposer_config)),
         n=args.n,
         iterations=args.iterations,
@@ -483,6 +511,7 @@ def cmd_optimize(args: argparse.Namespace) -> int:
         args.n,
         seed=args.seed,
         neighbours=[s.name for s in neighbours],
+        memory=memory,
     )
     data["meta"]["proposer_model"] = proposer_config.model
     data["meta"]["max_cost_usd"] = args.max_cost_usd
@@ -622,6 +651,17 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
         p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
+    def memory_option(p: argparse.ArgumentParser) -> None:
+        # Only on commands that run the agent; the judge and the proposer never see it.
+        p.add_argument(
+            "--memory",
+            action="append",
+            default=[],
+            type=_memory_file,
+            metavar="FILE",
+            help="write this file as CLAUDE.md in every agent run, in both arms (repeatable, joined in order)",
+        )
+
     def run_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("skill")
         p.add_argument(
@@ -632,6 +672,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
         claude_options(p)
+        memory_option(p)
         p.add_argument(
             "--neighbour",
             action="append",
@@ -655,6 +696,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("skill")
     p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
     claude_options(p)
+    memory_option(p)
     p.add_argument("--max-cost-usd", type=float, required=True, help="total spending cap, the final test run included")
     p.add_argument("--iterations", type=int, default=5, help="most candidates to propose (default: 5)")
     p.add_argument(
