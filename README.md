@@ -1,8 +1,42 @@
+<p align="center"><img src="docs/banner.png" width="100%" alt="skill-evals: does your Claude Code skill fire, and does it help?"></p>
+
 # skill-evals
 
-Create [Claude Code skills](https://docs.claude.com/en/docs/claude-code/skills) with evals from the first file, then measure two things: whether the skill fires on the requests it is meant for, and whether the answers get better when it does.
+Most public software engineering skills for coding agents change nothing measurable. SWE-Skills-Bench tested 98 of them and found that "92 of 98 skills have no statistically significant effect" ([Han et al., 2026](https://arxiv.org/abs/2603.15401)). skill-evals tells you which kind yours is before you ship it.
 
-Each eval runs the real `claude` CLI in headless mode, in a fresh temporary directory, with the skill installed as a project skill or left out. Your own skills in `~/.claude/skills` stay out of the session (`--setting-sources project`), so a result reflects the skill under test.
+It runs the real `claude` CLI headless, once with your [Claude Code skill](https://docs.claude.com/en/docs/claude-code/skills) installed and once without, and answers two questions with numbers: does the skill fire on the requests it is meant for, and are the answers better when it does? Each run starts in a fresh temporary directory, and your own skills in `~/.claude/skills` stay out of the session (`--setting-sources project`), so a result reflects the skill under test.
+
+## What it found on 22 real skills
+
+We pointed it at a private collection of 22 skills used every day for code review, releases, testing and writing, on 2026-12-02 and 2026-12-03 with Claude Code 2.1.325. Each skill ran with the other 21 installed next to it, so it had to win its prompts against real neighbours. The skills are not public, so read this as one team's measurements and not as a benchmark.
+
+**No skill took another's prompts, and two missed most of their own.** Precision was 100% for all 22. On Claude Opus 5.5, `humanize-writing` fired on 13% of the prompts written for it and `anti-ai-slop-writing` on 33%. In daily use a `CLAUDE.md` tells the agent to run both, which the description alone could not do; `--memory` now puts that file into every run.
+
+**The held-out test set stopped an overfit description.** `optimize` took `humanize-writing` from 7 to 12 correct out of 12 dev prompts. On 8 prompts the search never saw, the new description got 4 right and the original 5, so the original stayed.
+
+**Two of eleven skills showed a gain the interval could not explain away:**
+
+| Skill | Model | With skill | Without | Difference, 95% interval | Verdict |
+|---|---|---|---|---|---|
+| `pr-audit` | Opus 5.5 | 92% (11/12) | 33% (4/12) | +58% [+8, +100] | helps |
+| `adversarial-verification` | Fable 5.2 | 100% (18/18) | 44% (8/18) | +56% [+22, +89] | helps |
+| `adversarial-verification` | Opus 5.5 | 83% (15/18) | 56% (10/18) | +28% [-6, +67] | no clear difference |
+| `release-cut` | Fable 5.2 | 100% (14/14) | 71% (10/14) | +29% [+0, +57] | no clear difference |
+| `purposeful-testing` | Fable 5.2 | 100% (14/14) | 86% (12/14) | +14% [+0, +43] | no clear difference |
+| `verification-planning` | Fable 5.2 | 100% (14/14) | 86% (12/14) | +14% [+0, +43] | no clear difference |
+| `plan` | Fable 5.2 | 90% (9/10) | 80% (8/10) | +10% [-20, +40] | no clear difference |
+| `build`, `review`, `triage`, `design-principles` | Fable 5.2 | 100% | 100% | +0% | no clear difference |
+| `fact-check-claims` | Fable 5.2 | 50% | 50% | +0% | no clear difference |
+
+Four skills tied at 100%: the model already did those tasks without them. The same skill helped on one model and not on another, which is why every report records the model it ran on. `third-party-skill-vetting` is left out because its case needed Bash, which the run blocked. The whole study, reruns included, cost $322.54 of Claude usage, summed from the `cost_usd` of its reports.
+
+## Why the numbers hold up
+
+- The verdict comes from a paired bootstrap over cases, and `helps` needs the whole 95% interval above zero. An inconclusive result exits with 3, never 0, so CI cannot read it as a pass.
+- The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
+- `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
+- A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
+- The tool checks itself: 423 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.5% of 5,137 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
