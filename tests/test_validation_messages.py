@@ -25,7 +25,7 @@ from skill_evals.spec import (
 
 CHECK_TYPES = "contains, not_contains, regex, not_regex, rubric"
 CASE_KEYS = "prompt, checks, preference, reference, known_good, known_bad, split"
-CASE = "evals/cases/example/case.yaml"
+CASE = "evals/cases/example/outcome.yaml"
 TRIGGERS = "evals/triggers.yaml"
 
 
@@ -44,7 +44,7 @@ def write_triggers(skill_dir: Path, items: Any) -> None:
 
 
 def write_case(skill_dir: Path, data: Any, name: str = "example") -> None:
-    path = skill_dir / "evals" / "cases" / name / "case.yaml"
+    path = skill_dir / "evals" / "cases" / name / "outcome.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data if isinstance(data, str) else yaml.safe_dump(data))
 
@@ -188,7 +188,7 @@ def test_a_trigger_prompt_in_both_splits(skill_dir: Path) -> None:
 
 def test_no_cases(skill_dir: Path) -> None:
     (skill_dir / CASE).unlink()
-    assert issues(skill_dir) == [("evals/cases", "cases", "needs at least one <case-name>/case.yaml")]
+    assert issues(skill_dir) == [("evals/cases", "cases", "needs at least one <case-name>/outcome.yaml")]
 
 
 def test_case_that_is_not_yaml_or_not_a_mapping(skill_dir: Path) -> None:
@@ -197,7 +197,7 @@ def test_case_that_is_not_yaml_or_not_a_mapping(skill_dir: Path) -> None:
     found = issues(skill_dir)
     assert found[0][:2] == (CASE, "yaml")
     assert found[0][2].startswith(f"<skill>/{CASE}: not valid YAML: ")
-    assert found[1:] == [("evals/cases/listed/case.yaml", "root", "must be a mapping with prompt and checks")]
+    assert found[1:] == [("evals/cases/listed/outcome.yaml", "root", "must be a mapping with prompt and checks")]
 
 
 def test_each_case_field_is_checked(skill_dir: Path) -> None:
@@ -229,7 +229,7 @@ def test_known_bad_entries(skill_dir: Path) -> None:
     write_case(skill_dir, {"prompt": "p", "checks": [{"contains": "x"}], "known_bad": []}, name="empty")
     write_case(skill_dir, {"prompt": "q", "checks": [{"contains": "x"}], "known_bad": ["no", " ", 4]})
     assert issues(skill_dir) == [
-        ("evals/cases/empty/case.yaml", "known_bad", "must be a non-empty list of answers"),
+        ("evals/cases/empty/outcome.yaml", "known_bad", "must be a non-empty list of answers"),
         (CASE, "known_bad[1]", "must be a non-empty string"),
         (CASE, "known_bad[2]", "must be a non-empty string"),
     ]
@@ -449,7 +449,7 @@ def test_missing_prompts_in_both_splits_are_not_a_leak(skill_dir: Path) -> None:
         (TRIGGERS, "[0].prompt"),
         (TRIGGERS, "[1].prompt"),
         (CASE, "prompt"),
-        ("evals/cases/held/case.yaml", "prompt"),
+        ("evals/cases/held/outcome.yaml", "prompt"),
     ]
 
 

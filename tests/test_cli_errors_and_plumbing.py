@@ -24,7 +24,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "log.jsonl"))
     skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
     (skill / "evals" / "triggers.yaml").write_text(TRIGGERS)
-    (skill / "evals" / "cases" / "example" / "case.yaml").write_text(CASE)
+    (skill / "evals" / "cases" / "example" / "outcome.yaml").write_text(CASE)
     new_skill(tmp_path, "helper", "Use when formatting tables.")
     return tmp_path
 
@@ -109,7 +109,7 @@ def test_calibrate_rejects_bad_labels(work: Path, capsys: pytest.CaptureFixture[
 
 
 def test_compare_exit_codes_on_stderr(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    case = work / "demo" / "evals" / "cases" / "example" / "case.yaml"
+    case = work / "demo" / "evals" / "cases" / "example" / "outcome.yaml"
     case.write_text('prompt: "Give me the demo code."\nchecks:\n  - not_contains: "ZEBRA"\n')
     code, _, stderr = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "2"))
     assert (code, stderr) == (4, "exit 4: verdict hurts\n")
@@ -305,7 +305,7 @@ def test_triggers_print_errors_and_routing(work: Path, capsys: pytest.CaptureFix
 def test_compare_prints_pass_hat_k_across_cases(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
     second = work / "demo" / "evals" / "cases" / "plain"
     second.mkdir()
-    (second / "case.yaml").write_text('prompt: "write a poem"\nchecks:\n  - contains: "ZEBRA"\n')
+    (second / "outcome.yaml").write_text('prompt: "write a poem"\nchecks:\n  - contains: "ZEBRA"\n')
     _, stdout, _ = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "2"))
     assert "  pass^2 50%  " in stdout.splitlines()[0]
 
@@ -333,7 +333,7 @@ def test_calibrate_prints_kappa_na_when_everyone_agrees(work: Path, capsys: pyte
 
 
 def test_regrade_counts_free_runs_and_test_exposure(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    case = work / "demo" / "evals" / "cases" / "example" / "case.yaml"
+    case = work / "demo" / "evals" / "cases" / "example" / "outcome.yaml"
     case.write_text(CASE + "split: test\n")
     run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1", "--split", "test"))
     source, data = report(work / "runs", "compare")
@@ -399,7 +399,7 @@ def test_validate_and_lint_print_each_issue(work: Path, capsys: pytest.CaptureFi
 
 
 def test_compare_prints_denied_tools_and_pairwise_errors(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (work / "demo" / "evals" / "cases" / "example" / "case.yaml").write_text(
+    (work / "demo" / "evals" / "cases" / "example" / "outcome.yaml").write_text(
         'prompt: "denied demo"\nchecks:\n  - contains: "ZEBRA"\npreference: "unreadable criterion"\n'
     )
     _, stdout, _ = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))

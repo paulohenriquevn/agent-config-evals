@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
+### Changed
+
+- Outcome cases live in `evals/cases/<name>/outcome.yaml`, and `new` writes that name. `claude plugin eval` loads every `case.yaml` under `evals/` as its own case, so a skill with both suites reported each skill-evals case as a load error. (#48)
+
+### Deprecated
+
+- `case.yaml` as the outcome case file. It still loads, `validate` warns about each one, and 0.8.0 stops reading it. A case directory with both names is an error. (#48)
+
+### Fixed
+
+- `validate`, `triggers`, `compare` and `optimize` accept a description with an unquoted `: `, which Claude Code loads and `lint` already reported only as a warning. `validate` prints the same warning on stderr and exits 0. (#46)
+
 ## [0.6.2] - 2026-12-02
 
 ### Changed
@@ -99,7 +113,8 @@ All notable changes to this project are documented in this file. The format foll
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0

@@ -17,7 +17,7 @@ def test_new_creates_skill_with_evals(tmp_path: Path) -> None:
     assert meta == {"name": "demo", "description": "Use when the user asks for a demo."}
     triggers = yaml.safe_load((tmp_path / "demo" / "evals" / "triggers.yaml").read_text())
     assert {t["should_trigger"] for t in triggers} == {True, False}
-    assert (tmp_path / "demo" / "evals" / "cases" / "example" / "case.yaml").is_file()
+    assert (tmp_path / "demo" / "evals" / "cases" / "example" / "outcome.yaml").is_file()
 
 
 def test_validate_accepts_generated_skill(skill_dir: Path) -> None:
@@ -71,21 +71,21 @@ def test_validate_reports_missing_positive_trigger(skill_dir: Path) -> None:
 
 
 def test_validate_reports_case_without_prompt(skill_dir: Path) -> None:
-    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path = skill_dir / "evals" / "cases" / "example" / "outcome.yaml"
     path.write_text(yaml.safe_dump({"checks": [{"contains": "x"}]}))
     issues = validate(skill_dir)
     assert any(i.file == str(path) and i.field == "prompt" for i in issues)
 
 
 def test_validate_rejects_unknown_check(skill_dir: Path) -> None:
-    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path = skill_dir / "evals" / "cases" / "example" / "outcome.yaml"
     path.write_text(yaml.safe_dump({"prompt": "p", "checks": [{"equals": "x"}]}))
     issues = validate(skill_dir)
     assert any("unknown check type 'equals'" in i.message for i in issues)
 
 
 def test_validate_rejects_invalid_regex(skill_dir: Path) -> None:
-    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path = skill_dir / "evals" / "cases" / "example" / "outcome.yaml"
     path.write_text(yaml.safe_dump({"prompt": "p", "checks": [{"regex": "("}]}))
     assert any("invalid regex" in i.message for i in validate(skill_dir))
 
@@ -96,7 +96,7 @@ def _write_case(skill_dir: Path, **fields: object) -> Path:
         "checks": [{"contains": "ZEBRA-OK-4419"}, {"not_contains": "not sure"}],
     }
     case.update(fields)
-    path = skill_dir / "evals" / "cases" / "example" / "case.yaml"
+    path = skill_dir / "evals" / "cases" / "example" / "outcome.yaml"
     path.write_text(yaml.safe_dump(case))
     return path
 
@@ -156,7 +156,7 @@ def test_validate_rejects_malformed_known_answers(skill_dir: Path, key: str, val
 
 def test_validate_summarizes_known_answer_coverage(skill_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _write_case(skill_dir, known_good="ZEBRA-OK-4419", known_bad=["not sure"])
-    other = skill_dir / "evals" / "cases" / "other" / "case.yaml"
+    other = skill_dir / "evals" / "cases" / "other" / "outcome.yaml"
     other.parent.mkdir()
     other.write_text(yaml.safe_dump({"prompt": "p", "checks": [{"contains": "x"}]}))
     assert main(["validate", str(skill_dir)]) == 0

@@ -25,7 +25,7 @@ def _case(skill_dir: Path, name: str, prompt: str, split: str | None = None) -> 
     data: dict = {"prompt": prompt, "checks": [{"contains": "ZEBRA-OK-4419"}]}
     if split:
         data["split"] = split
-    path = skill_dir / "evals" / "cases" / name / "case.yaml"
+    path = skill_dir / "evals" / "cases" / name / "outcome.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data))
 
