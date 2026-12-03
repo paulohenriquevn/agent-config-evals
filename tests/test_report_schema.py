@@ -38,7 +38,8 @@ COMPARE_KEYS = (
 )  # fmt: skip
 TRIGGER_KEYS = {
     "cost_usd", "errors", "precision", "prompts", "prompts[].cost_usd", "prompts[].errors", "prompts[].fire_rate",
-    "prompts[].fire_rate_ci95", "prompts[].fire_rate_ci95.high", "prompts[].fire_rate_ci95.low", "prompts[].fired",
+    "prompts[].error_reasons", "prompts[].fire_rate_ci95", "prompts[].fire_rate_ci95.high",
+    "prompts[].fire_rate_ci95.low", "prompts[].fired",
     "prompts[].owner", "prompts[].owner_fired", "prompts[].prompt", "prompts[].runs", "prompts[].should_trigger",
     "prompts[].skills_seen", "prompts[].skills_seen.demo", "recall", "routing", "skill",
 }  # fmt: skip

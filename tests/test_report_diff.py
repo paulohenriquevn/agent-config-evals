@@ -132,7 +132,18 @@ def test_meta_records_the_whole_setup(tree: Path) -> None:
         "skill_sha256": tree_hash(tree, include_evals=False),
         "evals_sha256": tree_hash(tree, include_evals=True),
         "neighbours": ["a", "z"],
+        "memory_sha256": None,
         "n": 4,
         "seed": 7,
     }
     assert created_at.endswith("+00:00")
+
+
+def test_diff_shows_a_changed_memory_between_neighbours_and_n() -> None:
+    old = {"meta": {"command": "triggers", "neighbours": ["a"], "memory_sha256": None, "n": 3}, "prompts": []}
+    new = {"meta": {"command": "triggers", "neighbours": ["b"], "memory_sha256": "abc", "n": 2}, "prompts": []}
+    assert diff_reports(old, new)[:3] == [
+        "setup  neighbours: ['a'] -> ['b']",
+        "setup  memory_sha256: None -> abc",
+        "setup  n: 3 -> 2",
+    ]
