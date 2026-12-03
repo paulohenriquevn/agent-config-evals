@@ -32,7 +32,7 @@ release-notes/
     cases/example/outcome.yaml     # a task plus checks on the final answer
 ```
 
-The case file is `outcome.yaml` so a skill can also hold a `claude plugin eval` suite, which reads every `case.yaml` under `evals/`. skill-evals still reads a `case.yaml` and warns about it, until 0.8.0.
+The case file is `outcome.yaml` so a skill can also hold a `claude plugin eval` suite, which reads every `case.yaml` under `evals/`. skill-evals never reads a `case.yaml`; `validate` warns about one that sits in a case directory without an `outcome.yaml`, since that is usually a case written before 0.8.0.
 
 Replace the TODOs, then check the files:
 

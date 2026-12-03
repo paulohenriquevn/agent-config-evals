@@ -445,7 +445,9 @@ def test_new_skills_keep_their_cases_out_of_the_claude_plugin_eval_glob(tmp_path
     ]
 
 
-def test_a_case_yaml_still_loads_with_a_deprecation_warning(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_case_yaml_is_not_read_and_validate_names_the_new_file(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     legacy = work / "demo" / "evals" / "cases" / "legacy"
     legacy.mkdir()
     (legacy / "case.yaml").write_text(CASE)
@@ -453,22 +455,35 @@ def test_a_case_yaml_still_loads_with_a_deprecation_warning(work: Path, capsys: 
     code, stdout, stderr = run(capsys, "validate", str(work / "demo"))
     assert (code, stdout.splitlines()[0]) == (
         0,
-        "known answers: 0 of 2 case(s) have known_good; 0 known_bad answer(s) checked offline",
+        "known answers: 0 of 1 case(s) have known_good; 0 known_bad answer(s) checked offline",
     )
     expected = (
-        f"warning: {legacy / 'case.yaml'}: rename it to outcome.yaml; claude plugin eval reads every "
-        "case.yaml under evals/ as its own case, and skill-evals stops reading case.yaml in 0.8.0"
+        f"warning: {legacy / 'case.yaml'}: skill-evals reads outcome.yaml since 0.8.0 and skips this case; "
+        "rename it if it is a skill-evals case"
     )
     assert stderr.splitlines() == [expected]
 
 
-def test_a_case_with_both_file_names_is_an_error(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_skill_whose_only_cases_are_case_yaml_fails_validate_with_the_hint(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     case_dir = work / "demo" / "evals" / "cases" / "example"
-    (case_dir / "case.yaml").write_text(CASE)
+    (case_dir / "outcome.yaml").rename(case_dir / "case.yaml")
 
-    code, stdout, _ = run(capsys, "validate", str(work / "demo"))
+    code, stdout, stderr = run(capsys, "validate", str(work / "demo"))
     assert code == 1
-    assert stdout.splitlines() == [f"{case_dir}: case: has both outcome.yaml and case.yaml; keep outcome.yaml"]
+    assert stdout.splitlines() == [f"{case_dir.parent}: cases: needs at least one <case-name>/outcome.yaml"]
+    assert stderr.splitlines()[0].startswith(f"warning: {case_dir / 'case.yaml'}: skill-evals reads outcome.yaml")
+
+
+def test_a_claude_plugin_eval_case_next_to_an_outcome_is_left_alone(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case_dir = work / "demo" / "evals" / "cases" / "example"
+    (case_dir / "case.yaml").write_text("not: a skill-evals case\n")
+
+    code, _, stderr = run(capsys, "validate", str(work / "demo"))
+    assert (code, stderr) == (0, "")
 
 
 def test_memory_is_installed_as_claude_md_in_both_arms_but_not_for_the_judge(
