@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - `--memory FILE` on `triggers`, `compare` and `optimize` writes the file as `CLAUDE.md` in the working directory of every agent run, in both arms. Repeat it to join several files in order. The judge and the description proposer run without it. The report meta records `memory_sha256`, so `diff` shows when the memory changed, and `compare` stops with an error when a case already ships a `CLAUDE.md` in `files/`. Some skills fire because a memory file tells the agent to use them, and without the file `triggers` measured the description alone. (#52)
 
+### Removed
+
+- skill-evals no longer reads `evals/cases/<name>/case.yaml`, deprecated in 0.7.0; rename each one to `outcome.yaml`. `validate` warns about a `case.yaml` in a case directory that has no `outcome.yaml`, and a `case.yaml` next to an `outcome.yaml` is no longer an error, since it may be a `claude plugin eval` case. (#48)
+
 ### Fixed
 
 - `triggers` records why each run errored. Each prompt in the report has `error_reasons` (for example `{"error_max_budget_usd": 3}`), and the printed line names them. The report used to count errors with no reason, so a prompt whose runs all errored could not be debugged. (#53)

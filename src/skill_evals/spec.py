@@ -266,34 +266,30 @@ def _cross_split_duplicates(file: str, prompts: list[tuple[str, str]]) -> list[V
 
 
 CASE_FILE = "outcome.yaml"
-# Read until 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case.
+# The name skill-evals read before 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case,
+# so a case.yaml here may belong to that suite and is never read.
 LEGACY_CASE_FILE = "case.yaml"
 
 
 def case_files(cases_dir: Path) -> list[Path]:
-    """One file per case directory: outcome.yaml, or the legacy case.yaml when it is the only one."""
-    files = []
-    for case_dir in sorted(p for p in cases_dir.glob("*") if p.is_dir()):
-        for name in (CASE_FILE, LEGACY_CASE_FILE):
-            if (case_dir / name).is_file():
-                files.append(case_dir / name)
-                break
-    return files
+    """The outcome.yaml of each case directory."""
+    return sorted(p / CASE_FILE for p in cases_dir.glob("*") if (p / CASE_FILE).is_file())
 
 
 def legacy_case_files(skill_dir: Path) -> list[Path]:
-    return [p for p in case_files(skill_dir / "evals" / "cases") if p.name == LEGACY_CASE_FILE]
+    """case.yaml files in case directories that have no outcome.yaml: probably cases written before 0.8.0."""
+    return sorted(
+        p / LEGACY_CASE_FILE
+        for p in (skill_dir / "evals" / "cases").glob("*")
+        if (p / LEGACY_CASE_FILE).is_file() and not (p / CASE_FILE).is_file()
+    )
 
 
 def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
     files = case_files(cases_dir)
     if not files:
         return [ValidationIssue(str(cases_dir), "cases", f"needs at least one <case-name>/{CASE_FILE}")]
-    issues = [
-        ValidationIssue(str(path.parent), "case", f"has both {CASE_FILE} and {LEGACY_CASE_FILE}; keep {CASE_FILE}")
-        for path in files
-        if path.name == CASE_FILE and (path.parent / LEGACY_CASE_FILE).is_file()
-    ]
+    issues: list[ValidationIssue] = []
     prompts: list[tuple[str, str]] = []
     for path in files:
         try:
