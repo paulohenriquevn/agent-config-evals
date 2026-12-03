@@ -295,11 +295,25 @@ def test_triggers_print_errors_and_routing(work: Path, capsys: pytest.CaptureFix
     _, stdout, _ = run(capsys, *argv)
     assert stdout.splitlines()[:4] == [
         f"  [fire] 2/2 fired  {long_prompt[:70]}",
-        "  [fire] 0/0 fired, 2 error(s)  crash please",
+        "  [fire] 0/0 fired, 2 error(s) (error_during_execution 2)  crash please",
         "  [skip] 0/2 fired, helper won 2/2  format this table",
         # Errored runs are reported apart and left out of precision and recall.
         "precision 100%  recall 100%  routing 2/2  errors 2  cost $0.0400",
     ]
+
+
+def test_triggers_report_keeps_why_each_run_errored(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (work / "demo" / "evals" / "triggers.yaml").write_text(
+        '- prompt: "show me the demo"\n  should_trigger: true\n'
+        '- prompt: "crash please"\n  should_trigger: true\n'
+        '- prompt: "write a poem"\n  should_trigger: false\n'
+    )
+    out = work / "runs"
+    run(capsys, *fake(work, "triggers", str(work / "demo"), "-n", "2", "--out", str(out)))
+    (path,) = out.glob("*-triggers/triggers.json")
+    prompts = {p["prompt"]: p for p in json.loads(path.read_text())["prompts"]}
+    assert prompts["crash please"]["error_reasons"] == {"error_during_execution": 2}
+    assert prompts["show me the demo"]["error_reasons"] == {}
 
 
 def test_compare_prints_pass_hat_k_across_cases(work: Path, capsys: pytest.CaptureFixture[str]) -> None:

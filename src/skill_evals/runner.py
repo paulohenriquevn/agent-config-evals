@@ -35,6 +35,8 @@ class RunConfig:
     allow_tools: tuple[str, ...] = ()
     # Other skills installed next to the one under test, in both arms, so they compete for prompts.
     neighbours: tuple[Skill, ...] = ()
+    # Written as CLAUDE.md in the working directory of every agent run, in both arms.
+    memory: str | None = None
     # The judge needs no tools: with read access it inspects its own workspace instead of grading.
     no_tools: bool = False
     extra_args: tuple[str, ...] = field(default_factory=tuple)
@@ -79,7 +81,11 @@ def _install(workdir: Path, skill: Skill) -> None:
 
 
 def prepare_workspace(
-    workdir: Path, skill: Skill | None, neighbours: tuple[Skill, ...] = (), files: Path | None = None
+    workdir: Path,
+    skill: Skill | None,
+    neighbours: tuple[Skill, ...] = (),
+    files: Path | None = None,
+    memory: str | None = None,
 ) -> None:
     """Install the skill and its neighbours as project skills in workdir.
 
@@ -89,6 +95,9 @@ def prepare_workspace(
     if files is not None:
         # Fixtures first, so a fixture can never replace the installed skills.
         shutil.copytree(files, workdir, dirs_exist_ok=True)
+    if memory is not None:
+        # --setting-sources project loads a CLAUDE.md from the working directory.
+        (workdir / "CLAUDE.md").write_text(memory, encoding="utf-8")
     for neighbour in neighbours:
         if skill is None or neighbour.name != skill.name:
             _install(workdir, neighbour)
@@ -105,7 +114,7 @@ class ClaudeRunner:
     def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord:
         with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:  # pragma: no mutate (name only)
             workdir = Path(tmp)
-            prepare_workspace(workdir, skill, self.config.neighbours, files)
+            prepare_workspace(workdir, skill, self.config.neighbours, files, self.config.memory)
             cmd = build_command(prompt, self.config)
             try:
                 proc = subprocess.run(

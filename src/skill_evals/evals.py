@@ -47,6 +47,7 @@ class TriggerResult:
     errors: int = 0
     cost_usd: float = 0.0
     skills_seen: Counter[str] = field(default_factory=Counter)
+    error_reasons: Counter[str] = field(default_factory=Counter)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +61,7 @@ class TriggerResult:
             "owner_fired": self.owner_fired if self.owner else None,
             "skills_seen": dict(self.skills_seen),
             "errors": self.errors,
+            "error_reasons": dict(self.error_reasons),
             "cost_usd": self.cost_usd,
         }
 
@@ -129,6 +131,7 @@ def run_triggers(
             result.cost_usd += record.cost_usd
             if record.is_error:
                 result.errors += 1  # an errored run says nothing about triggering
+                result.error_reasons[record.error or "error"] += 1
                 continue
             result.runs += 1
             result.skills_seen.update(set(record.skills_invoked))
