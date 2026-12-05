@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- The bundled `examples/zebra-probe` loads again. Its case was still named `case.yaml`, which 0.8.0 stopped reading, so every README command on the example exited with 1. (#61)
+
 ## [0.8.1] - 2026-12-03
 
 No changes to the package. This release carries the README update to the default branch.
