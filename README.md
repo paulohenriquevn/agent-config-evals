@@ -36,7 +36,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 593 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 6,834 deliberate bugs.
+- The tool checks itself: 646 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -317,6 +317,29 @@ Every prompt runs in a copy of `<suite>/files/` when the suite has one. A rule w
 
 Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses a `loads: AGENTS.md` prompt. Use `obey` for that file. Each subagent and each file needs at least one prompt expected to reach it and one expected not to, and `validate <suite> --config <dir>` checks that before any run. `route` exits with 0 whatever the rates are, and 1 when the suite is invalid.
 
+### Check a configuration without a run
+
+```bash
+uv run skill-evals lint --config examples/zebra-routing/config --repo examples/zebra-routing/suite/files --budget 2000
+```
+
+`lint --config` makes no model calls and takes a project root or a directory shaped like `~/.claude`. It prints how many characters enter the context of every session: memory files and rules without `paths` whole, and the description of each skill and subagent.
+
+```
+always loaded: 126 / 2000 chars (memory 38, rules 0, descriptions 88); 0 error(s), 0 warning(s)
+```
+
+There is no default budget, because we found no measured figure for how much is too much. The total is always printed, and it fails only against the `--budget` you pass.
+
+It also reports files that sit in the configuration without taking effect:
+
+- `AGENTS.md` next to a `CLAUDE.md`. Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md`.
+- A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
+- With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
+- A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
+
+The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
+
 ## Check the judge against people
 
 A rubric judge is only as good as its agreement with the person who wrote the rubric. Grade a few answers yourself:
@@ -424,14 +447,14 @@ uv run mutmut results                  # survivors only
 uv run mutmut show <name>              # the diff of one survivor
 ```
 
-The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 6,834 mutants: the tests killed 6,638, two timed out, and 194 survived. Counting the timeouts as caught, that is 97.2%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
+The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 7,314 mutants: the tests killed 7,098, 12 timed out, and 204 survived. Counting the timeouts as caught, that is 97.2%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
 
-- 165 change only text: 127 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
+- 175 change only text: 137 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
 - 29 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 5 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.0F` and `.1F` for `.0f` and `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
 
 No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
 
-`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 194 mutants survive.
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 204 mutants survive.
 
 ## Limits
 

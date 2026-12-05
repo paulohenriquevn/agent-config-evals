@@ -96,7 +96,8 @@ def test_typed_options(argv: list[str], expected: dict[str, object]) -> None:
         ["new", "x"],
         ["triggers", "s", "--split", "train"],
         ["compare", "s", "--no-baseline", "--baseline", "old"],
-        ["lint"],
+        ["route", "s"],
+        ["obey", "s"],
     ],
 )
 def test_rejected_arguments(argv: list[str]) -> None:
