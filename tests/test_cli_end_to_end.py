@@ -424,8 +424,27 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
             },
         ),
         (["new", "x", "--description", "d"], {"name": "x", "description": "d", "dir": "."}),
-        (["lint", "a"], {"dirs": ["a"], "budget": 15_000, "overlap": 0.5, "strict": False}),
+        (
+            ["lint", "a"],
+            {"dirs": ["a"], "budget": None, "overlap": 0.5, "strict": False, "config": None, "repo": None},
+        ),
         (["diff", "a", "b"], {"old": "a", "new": "b"}),
+        (
+            ["route", "s", "--config", "c"],
+            {
+                "suite": "s",
+                "config": "c",
+                "n": 3,
+                "jobs": 1,
+                "model": None,
+                "timeout": 300.0,
+                "max_budget_usd": None,
+                "claude_bin": "claude",
+                "out": "runs",
+                "allow_tools": [],
+                "no_sandbox": False,
+            },
+        ),
     ],
 )
 def test_parser_defaults(argv: list[str], expected: dict[str, Any]) -> None:

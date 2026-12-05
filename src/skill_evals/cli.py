@@ -18,6 +18,7 @@ import yaml
 from . import __version__
 from .agent_config import load_agent_config
 from .checks import ClaudeJudge, ClaudePairJudge
+from .config_lint import config_summary, lint_config
 from .evals import (
     CalibrationReport,
     CompareReport,
@@ -261,7 +262,29 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _lint_config(args: argparse.Namespace) -> int:
+    config = load_agent_config(Path(args.config))
+    repo = Path(args.repo) if args.repo else None
+    issues = lint_config(config, budget=args.budget, overlap=args.overlap, repo=repo)
+    for issue in issues:
+        print(issue)
+    errors = sum(i.severity == "error" for i in issues)
+    warnings = len(issues) - errors
+    print(f"{config_summary(config, args.budget)}; {errors} error(s), {warnings} warning(s)")
+    return EXIT_INVALID if errors or (args.strict and warnings) else EXIT_OK
+
+
 def cmd_lint(args: argparse.Namespace) -> int:
+    if bool(args.dirs) == bool(args.config):
+        print("error: give skill directories or --config, one of the two", file=sys.stderr)
+        return EXIT_USAGE
+    if args.repo and not args.config:
+        print("error: --repo needs --config", file=sys.stderr)
+        return EXIT_USAGE
+    if args.config:
+        return _lint_config(args)
+    if args.budget is None:
+        args.budget = DEFAULT_BUDGET_CHARS
     skills, issues = find_skills([Path(d) for d in args.dirs])
     if not skills and not issues:
         print("error: no SKILL.md found under the given directories", file=sys.stderr)
@@ -783,12 +806,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("lint", help="check a set of skills offline: description length, budget and overlap")
-    p.add_argument("dirs", nargs="+", help="skill directories, or directories that contain skills")
+    p.add_argument("dirs", nargs="*", help="skill directories, or directories that contain skills")
+    p.add_argument(
+        "--config",
+        metavar="DIR",
+        help="check an agent configuration instead: a project root, or a directory shaped like ~/.claude",
+    )
+    p.add_argument("--repo", metavar="DIR", help="with --config, the project whose files the rules' paths must match")
     p.add_argument(
         "--budget",
         type=int,
-        default=DEFAULT_BUDGET_CHARS,
-        help=f"total description chars (default: {DEFAULT_BUDGET_CHARS})",
+        help=f"total description chars (default: {DEFAULT_BUDGET_CHARS}); with --config, chars loaded in every "
+        "session (default: no limit)",
     )
     p.add_argument(
         "--overlap",
