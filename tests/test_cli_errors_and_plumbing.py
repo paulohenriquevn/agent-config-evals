@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 
-from skill_evals import cli
-from skill_evals.cli import _record_test_exposure, _test_set_hash, _write_report, load_labels
-from skill_evals.evals import LabeledAnswer
-from skill_evals.scaffold import new_skill
-from skill_evals.spec import SpecError, load_skill
+from agent_config_evals import cli
+from agent_config_evals.cli import _record_test_exposure, _test_set_hash, _write_report, load_labels
+from agent_config_evals.evals import LabeledAnswer
+from agent_config_evals.scaffold import new_skill
+from agent_config_evals.spec import SpecError, load_skill
 
 from .test_cli_end_to_end import CASE, FAKE, TRIGGERS, calls, report, run
 
@@ -370,7 +370,9 @@ def test_regrade_counts_free_runs_and_test_exposure(work: Path, capsys: pytest.C
 def test_help_describes_the_tool_and_every_regrade_argument() -> None:
     from .test_cli_parser import subparsers
 
-    assert "measure whether they trigger and whether they help" in " ".join(cli.build_parser().format_help().split())
+    assert "rules and subagents of a Claude Code setup take effect and help" in " ".join(
+        cli.build_parser().format_help().split()
+    )
     regrade = {a.dest: a.help for a in subparsers()["regrade"]._actions}
     assert regrade["report"] and regrade["skill"]
 
@@ -396,7 +398,7 @@ def test_a_directory_without_skill_md_is_an_error_not_a_crash(
 
 
 def test_validate_and_lint_print_each_issue(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from skill_evals.spec import validate
+    from agent_config_evals.spec import validate
 
     (work / "demo" / "evals" / "triggers.yaml").write_text("[]\n")
     _, stdout, _ = run(capsys, "validate", str(work / "demo"))
@@ -485,7 +487,7 @@ def test_split_dev_can_be_named(work: Path) -> None:
 
 
 def test_diff_prints_one_line_per_change(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from skill_evals.receipt import diff_reports
+    from agent_config_evals.receipt import diff_reports
 
     old = {"meta": {"command": "triggers", "models": ["a"]}, "precision": 1.0, "recall": 1.0}
     new = {"meta": {"command": "triggers", "models": ["b"]}, "precision": 0.5, "recall": 1.0}
@@ -497,11 +499,11 @@ def test_diff_prints_one_line_per_change(tmp_path: Path, capsys: pytest.CaptureF
 
 
 def test_regrade_writes_its_own_version_time_and_empty_errors(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from skill_evals import __version__
+    from agent_config_evals import __version__
 
     run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))
     source, data = report(work / "runs", "compare")
-    data["meta"]["skill_evals_version"] = "0.0.1"
+    data["meta"]["agent_config_evals_version"] = "0.0.1"
     data["meta"]["created_at"] = "2000-01-01T00:00:00+00:00"
     for arm in ("with_skill", "without_skill"):
         for r in data[arm]["runs"]:
@@ -509,7 +511,7 @@ def test_regrade_writes_its_own_version_time_and_empty_errors(work: Path, capsys
     source.write_text(json.dumps(data))
     run(capsys, *fake(work, "regrade", str(source), str(work / "demo")))
     _, regraded = report(work / "runs", "regrade", "compare")
-    assert regraded["meta"]["skill_evals_version"] == __version__
+    assert regraded["meta"]["agent_config_evals_version"] == __version__
     assert regraded["meta"]["created_at"] != "2000-01-01T00:00:00+00:00"
     assert {r["error"] for arm in ("with_skill", "without_skill") for r in regraded[arm]["runs"]} == {""}
 

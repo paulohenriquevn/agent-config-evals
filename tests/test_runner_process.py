@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from skill_evals import runner as runner_module
-from skill_evals.runner import ClaudeRunner, RunConfig, build_command, cli_version
-from skill_evals.spec import Skill
+from agent_config_evals import runner as runner_module
+from agent_config_evals.runner import ClaudeRunner, RunConfig, build_command, cli_version
+from agent_config_evals.spec import Skill
 
 from .test_runner import _fake_claude
 

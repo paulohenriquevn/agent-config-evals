@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
-from skill_evals.spec import (
+from agent_config_evals.spec import (
     Check,
     OutcomeCase,
     SpecError,

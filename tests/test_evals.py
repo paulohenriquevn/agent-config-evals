@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from skill_evals.checks import ClaudeJudge, JudgeError, evaluate_case, evaluate_check, parse_verdict
-from skill_evals.evals import run_compare, run_triggers
-from skill_evals.spec import Check, OutcomeCase, Skill, TriggerCase
-from skill_evals.stats import paired_bootstrap_diff_ci
-from skill_evals.stream import RunRecord
+from agent_config_evals.checks import ClaudeJudge, JudgeError, evaluate_case, evaluate_check, parse_verdict
+from agent_config_evals.evals import run_compare, run_triggers
+from agent_config_evals.spec import Check, OutcomeCase, Skill, TriggerCase
+from agent_config_evals.stats import paired_bootstrap_diff_ci
+from agent_config_evals.stream import RunRecord
 
 from .conftest import FakeRunner
 

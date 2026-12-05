@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.checks import (
+from agent_config_evals.checks import (
     JUDGE_PROMPT,
     ClaudeJudge,
     ClaudePairJudge,
@@ -18,8 +18,8 @@ from skill_evals.checks import (
     parse_pair_verdict,
     parse_verdict,
 )
-from skill_evals.spec import Check, OutcomeCase, Skill
-from skill_evals.stream import RunRecord, parse_stream
+from agent_config_evals.spec import Check, OutcomeCase, Skill
+from agent_config_evals.stream import RunRecord, parse_stream
 
 # --- judges --------------------------------------------------------------------------------------
 

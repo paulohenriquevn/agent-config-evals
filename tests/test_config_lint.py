@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.agent_config import load_agent_config
-from skill_evals.cli import main
-from skill_evals.config_lint import always_loaded, glob_matches, lint_config, rule_paths
+from agent_config_evals.agent_config import load_agent_config
+from agent_config_evals.cli import main
+from agent_config_evals.config_lint import always_loaded, glob_matches, lint_config, rule_paths
 
 AGENT = "---\nname: {name}\ndescription: {description}\n---\nBody that is not loaded up front.\n"
 SCOPED = '---\npaths:\n  - "src/**/*.py"\n---\nUse type hints.\n'
@@ -365,7 +365,7 @@ def test_every_agent_is_checked_after_one_with_a_problem(tmp_path: Path) -> None
 
 
 def test_neighbouring_agents_are_compared_and_the_threshold_is_inclusive(tmp_path: Path) -> None:
-    from skill_evals.lint import similarity
+    from agent_config_evals.lint import similarity
 
     first, second = "Reviews pull requests for security bugs.", "Reviews pull requests for security flaws."
     files = {

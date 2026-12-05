@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.checks import JudgeError
-from skill_evals.evals import (
+from agent_config_evals.checks import JudgeError
+from agent_config_evals.evals import (
     LabeledAnswer,
     RegradeError,
     check_regradable,
@@ -17,8 +17,8 @@ from skill_evals.evals import (
     run_regrade,
     run_triggers,
 )
-from skill_evals.spec import Check, OutcomeCase, Skill, TriggerCase
-from skill_evals.stream import RunRecord
+from agent_config_evals.spec import Check, OutcomeCase, Skill, TriggerCase
+from agent_config_evals.stream import RunRecord
 
 from .conftest import FakeRunner
 
@@ -345,6 +345,6 @@ def test_compare_interval_uses_the_report_seed(skill: Skill, monkeypatch: pytest
         seeds.append(kwargs.get("seed", "not passed"))
         return 0.0, 0.0, 0.0
 
-    monkeypatch.setattr("skill_evals.evals.paired_bootstrap_diff_ci", bootstrap)
+    monkeypatch.setattr("agent_config_evals.evals.paired_bootstrap_diff_ci", bootstrap)
     run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 1, seed=5).interval()
     assert seeds == [5]

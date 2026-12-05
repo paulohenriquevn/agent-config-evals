@@ -744,14 +744,14 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
     ]
     if unrecorded:
         raise RegradeError(
-            f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before skill-evals 0.9.0), "
+            f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before version 0.9.0), "
             "so checks on commands, tools and files cannot grade it; run compare again"
         )
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
             raise RegradeError(
-                "the report has no case fingerprints (written before skill-evals 0.5.0) and the evals changed "
+                "the report has no case fingerprints (written before version 0.5.0) and the evals changed "
                 "since, so the stored answers may answer different prompts"
             )
         return

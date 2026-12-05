@@ -4,7 +4,7 @@ import inspect
 
 import pytest
 
-from skill_evals.stats import (
+from agent_config_evals.stats import (
     cohen_kappa,
     paired_bootstrap_diff_ci,
     pass_at_k,

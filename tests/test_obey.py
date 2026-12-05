@@ -9,13 +9,13 @@ from typing import Any
 
 import pytest
 
-from skill_evals import __version__
-from skill_evals.agent_config import AgentConfig, load_agent_config
-from skill_evals.cli import _config, build_parser, main, obey_exit_code
-from skill_evals.evals import run_obey
-from skill_evals.runner import ClaudeRunner, RunConfig
-from skill_evals.spec import Check, OutcomeCase, load_suite, validate_suite
-from skill_evals.stream import RunRecord
+from agent_config_evals import __version__
+from agent_config_evals.agent_config import AgentConfig, load_agent_config
+from agent_config_evals.cli import _config, build_parser, main, obey_exit_code
+from agent_config_evals.evals import run_obey
+from agent_config_evals.runner import ClaudeRunner, RunConfig
+from agent_config_evals.spec import Check, OutcomeCase, load_suite, validate_suite
+from agent_config_evals.stream import RunRecord
 
 FAKE = str(Path(__file__).parent / "fake_claude.py")
 RULE = "Switch and create branches with `git switch`. Never run `git checkout`.\n"
@@ -334,8 +334,8 @@ def test_validate_suite_refuses_fixtures_that_carry_configuration(tmp_path: Path
 
 
 def test_an_artifact_key_in_a_skill_case_is_still_unknown(tmp_path: Path) -> None:
-    from skill_evals.scaffold import new_skill
-    from skill_evals.spec import validate
+    from agent_config_evals.scaffold import new_skill
+    from agent_config_evals.spec import validate
 
     skill_dir = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
     (skill_dir / "evals" / "cases" / "example" / "outcome.yaml").write_text(BRANCH_CASE)
@@ -466,7 +466,9 @@ def test_the_bundled_example_is_a_valid_suite() -> None:
 
 
 @pytest.mark.live
-@pytest.mark.skipif(not os.environ.get("SKILL_EVALS_LIVE"), reason="set SKILL_EVALS_LIVE=1 to run the real claude CLI")
+@pytest.mark.skipif(
+    not os.environ.get("AGENT_CONFIG_EVALS_LIVE"), reason="set AGENT_CONFIG_EVALS_LIVE=1 to run the real claude CLI"
+)
 def test_live_git_convention_is_followed_only_with_the_memory_file() -> None:
     config = load_agent_config(EXAMPLE / "config")
     runner = ClaudeRunner(RunConfig(model="haiku", allow_tools=("Bash",), max_budget_usd=0.5))
@@ -546,7 +548,7 @@ def test_obey_runs_the_judges_and_keeps_the_seed(work: Path, capsys: pytest.Capt
     assert (rubric["type"], rubric["passed"], rubric["detail"]) == ("rubric", False, "checked for ZEBRA")
     assert [(p["case"], p["ties"], p["errors"]) for p in artifact["pairwise"]] == [("branch", 1, 0)]
     assert (data["seed"], data["meta"]["seed"], data["meta"]["judge_model"]) == (7, 7, "sonnet")
-    assert data["meta"]["skill_evals_version"] == __version__
+    assert data["meta"]["agent_config_evals_version"] == __version__
     assert data["meta"]["created_at"].endswith("+00:00")
     log = [json.loads(line) for line in (work / "log.jsonl").read_text().splitlines()]
     judge_calls = [

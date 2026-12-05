@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.cli import main
-from skill_evals.lint import find_skills, lint, similarity
-from skill_evals.spec import Skill
+from agent_config_evals.cli import main
+from agent_config_evals.lint import find_skills, lint, similarity
+from agent_config_evals.spec import Skill
 
 
 def write_skill(root: Path, name: str, description: str) -> Path:

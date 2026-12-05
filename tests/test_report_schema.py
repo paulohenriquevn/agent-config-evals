@@ -7,9 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from skill_evals.evals import LabeledAnswer, run_calibration, run_compare, run_triggers
-from skill_evals.spec import Check, OutcomeCase, Skill, TriggerCase
-from skill_evals.stream import RunRecord
+from agent_config_evals.evals import LabeledAnswer, run_calibration, run_compare, run_triggers
+from agent_config_evals.spec import Check, OutcomeCase, Skill, TriggerCase
+from agent_config_evals.stream import RunRecord
 
 from .conftest import FakeRunner
 

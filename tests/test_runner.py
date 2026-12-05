@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.runner import ClaudeRunner, RunConfig, build_command, prepare_workspace
-from skill_evals.spec import Skill, load_skill
-from skill_evals.stream import parse_stream
+from agent_config_evals.runner import ClaudeRunner, RunConfig, build_command, prepare_workspace
+from agent_config_evals.spec import Skill, load_skill
+from agent_config_evals.stream import parse_stream
 
 from .conftest import FIXTURES
 
@@ -126,8 +126,8 @@ def test_runner_sees_skill_only_in_with_arm(skill: Skill, tmp_path: Path) -> Non
 
 @pytest.mark.live
 @pytest.mark.skipif(
-    shutil.which("claude") is None or os.environ.get("SKILL_EVALS_LIVE") != "1",
-    reason="set SKILL_EVALS_LIVE=1 with the claude CLI installed to spend real credit",
+    shutil.which("claude") is None or os.environ.get("AGENT_CONFIG_EVALS_LIVE") != "1",
+    reason="set AGENT_CONFIG_EVALS_LIVE=1 with the claude CLI installed to spend real credit",
 )
 def test_live_zebra_probe_fires_only_with_skill() -> None:
     skill = load_skill(EXAMPLES / "zebra-probe")

@@ -44,7 +44,7 @@ def build_meta(
 ) -> dict[str, Any]:
     return {
         "command": command,
-        "skill_evals_version": __version__,
+        "agent_config_evals_version": __version__,
         "claude_cli": cli,
         "models": sorted({r.model for r in records if r.model}),
         "skill_sha256": tree_hash(skill_dir, include_evals=False),
@@ -69,7 +69,7 @@ def build_config_meta(
     """The receipt of a run on an agent configuration: what was tested, with which cases, on what."""
     return {
         "command": command,
-        "skill_evals_version": __version__,
+        "agent_config_evals_version": __version__,
         "claude_cli": cli,
         "models": sorted({r.model for r in records if r.model}),
         "config_sha256": config_sha256,

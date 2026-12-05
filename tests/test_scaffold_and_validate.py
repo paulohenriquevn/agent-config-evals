@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from skill_evals.cli import main
-from skill_evals.spec import read_frontmatter, validate
+from agent_config_evals.cli import main
+from agent_config_evals.spec import read_frontmatter, validate
 
 
 def test_new_creates_skill_with_evals(tmp_path: Path) -> None:
@@ -183,7 +183,7 @@ def test_new_keeps_the_description_exactly(tmp_path: Path, description: str) -> 
 
 
 def test_new_skill_file_text(tmp_path: Path) -> None:
-    from skill_evals.scaffold import new_skill
+    from agent_config_evals.scaffold import new_skill
 
     skill_dir = new_skill(tmp_path, "code-review-pt", "Use para revisão de código")
     assert (skill_dir / "SKILL.md").read_text(encoding="utf-8") == (
@@ -194,7 +194,7 @@ def test_new_skill_file_text(tmp_path: Path) -> None:
 
 
 def test_new_skill_errors(tmp_path: Path) -> None:
-    from skill_evals.scaffold import ScaffoldError, new_skill
+    from agent_config_evals.scaffold import ScaffoldError, new_skill
 
     with pytest.raises(ScaffoldError) as exc:
         new_skill(tmp_path, "demo", "  ")

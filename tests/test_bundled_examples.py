@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from skill_evals.agent_config import load_agent_config
-from skill_evals.spec import (
+from agent_config_evals.agent_config import load_agent_config
+from agent_config_evals.spec import (
     load_cases,
     load_routing,
     load_triggers,
