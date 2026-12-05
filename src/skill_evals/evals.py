@@ -8,13 +8,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, TypeVar
 
 from .agent_config import AgentConfig
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
 from .runner import ConfigRunner, Runner
-from .spec import OutcomeCase, Skill, TriggerCase, capture_paths
+from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
 from .stats import cohen_kappa, paired_bootstrap_diff_ci, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
 from .stream import RunRecord
 
@@ -445,6 +446,130 @@ def _add_pairwise(report: CompareReport, cases: list[OutcomeCase], pair_judge: P
             with_runs = [r for r in report.with_skill.results if r.case == case.name]
             without_runs = [r for r in report.without_skill.results if r.case == case.name]
             report.pairwise.append(_pairwise(case, with_runs, without_runs, pair_judge, workers))
+
+
+# --- route ------------------------------------------------------------------------------------
+
+
+@dataclass
+class RouteResult:
+    case: RouteCase
+    hits: int = 0  # runs where the subagent was called, or the file was loaded
+    runs: int = 0
+    errors: int = 0
+    cost_usd: float = 0.0
+    seen: Counter[str] = field(default_factory=Counter)
+    error_reasons: Counter[str] = field(default_factory=Counter)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "prompt": self.case.prompt,
+            "kind": self.case.kind,
+            "target": self.case.target,
+            "expected": self.case.expected,
+            "hits": self.hits,
+            "runs": self.runs,
+            "rate": rate(self.hits, self.runs),
+            "rate_ci95": _interval_dict(self.hits, self.runs),
+            "seen": dict(self.seen),
+            "errors": self.errors,
+            "error_reasons": dict(self.error_reasons),
+            "cost_usd": self.cost_usd,
+        }
+
+
+def _precision_recall(results: Sequence[RouteResult]) -> tuple[float | None, float | None]:
+    right = sum(r.hits for r in results if r.case.expected)
+    wrong = sum(r.hits for r in results if not r.case.expected)
+    missed = sum(r.runs - r.hits for r in results if r.case.expected)
+    return rate(right, right + wrong), rate(right, right + missed)
+
+
+@dataclass
+class RouteReport:
+    config: str
+    results: list[RouteResult]
+    n: int
+    records: list[RunRecord] = field(default_factory=list, repr=False)
+
+    def targets(self) -> list[tuple[str, str, float | None, float | None]]:
+        """(kind, target, precision, recall) for each subagent or file, in the order they first appear."""
+        keys = dict.fromkeys((r.case.kind, r.case.target) for r in self.results)
+        return [
+            (
+                kind,
+                target,
+                *_precision_recall([r for r in self.results if (r.case.kind, r.case.target) == (kind, target)]),
+            )
+            for kind, target in keys
+        ]
+
+    @property
+    def precision(self) -> float | None:
+        return _precision_recall(self.results)[0]
+
+    @property
+    def recall(self) -> float | None:
+        return _precision_recall(self.results)[1]
+
+    @property
+    def errors(self) -> int:
+        return sum(r.errors for r in self.results)
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(r.cost_usd for r in self.results)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "config": self.config,
+            "n": self.n,
+            "precision": self.precision,
+            "recall": self.recall,
+            "errors": self.errors,
+            "cost_usd": self.cost_usd,
+            "targets": [
+                {"kind": kind, "target": target, "precision": precision, "recall": recall}
+                for kind, target, precision, recall in self.targets()
+            ],
+            "prompts": [r.to_dict() for r in self.results],
+        }
+
+
+def run_route(
+    config: AgentConfig,
+    cases: list[RouteCase],
+    runner: ConfigRunner,
+    n: int,
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
+    files: Path | None = None,
+) -> RouteReport:
+    """Run every prompt with the whole configuration and count the subagent calls and the file loads.
+
+    `files` is a project the prompts work on, copied into every run: a rule with `paths` loads only when
+    the agent reads a file that matches.
+    """
+    jobs = [lambda case=case: runner.run_config(case.prompt, config, None, files) for case in cases for _ in range(n)]
+    records = run_jobs(jobs, workers)
+    results = []
+    for i, case in enumerate(cases):
+        result = RouteResult(case)
+        for record in records[i * n : (i + 1) * n]:
+            result.cost_usd += record.cost_usd
+            if record.is_error:
+                result.errors += 1  # an errored run says nothing about routing
+                result.error_reasons[record.error or "error"] += 1
+                continue
+            result.runs += 1
+            observed = (
+                record.agents_invoked()
+                if case.kind == "agent"
+                else [load["path"] for load in record.instructions_loaded]
+            )
+            result.seen.update(set(observed))
+            result.hits += int(case.target in observed)
+        results.append(result)
+    return RouteReport(str(config.root), results, n, records)
 
 
 # --- obey -------------------------------------------------------------------------------------

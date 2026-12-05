@@ -70,6 +70,8 @@ class RunConfig:
     # Confine a run that may execute commands or write files. Turning it off lets the agent reach the network
     # and write anywhere the user can.
     sandbox: bool = True
+    # Record which memory files and rules enter the context, through an InstructionsLoaded hook.
+    record_instructions: bool = False
     extra_args: tuple[str, ...] = field(default_factory=tuple)
 
     def blocked_tools(self) -> list[str]:
@@ -90,7 +92,7 @@ class RunConfig:
         }
 
 
-def build_command(prompt: str, config: RunConfig) -> list[str]:
+def build_command(prompt: str, config: RunConfig, instructions_log: Path | None = None) -> list[str]:
     cmd = [
         config.claude_bin,
         "-p",
@@ -111,8 +113,10 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
         if config.allow_tools:
             # Not being disallowed is not enough: in print mode a tool that needs approval is denied.
             cmd += ["--allowedTools", *config.allow_tools]
-    settings = config.sandbox_settings()
-    if settings is not None:
+    settings = config.sandbox_settings() or {}
+    if instructions_log is not None:
+        settings = {**settings, "hooks": instructions_hook(instructions_log)}
+    if settings:
         cmd += ["--settings", json.dumps(settings)]
     if config.model:
         cmd += ["--model", config.model]
@@ -120,6 +124,37 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
         cmd += ["--max-budget-usd", str(config.max_budget_usd)]
     cmd += list(config.extra_args)
     return cmd
+
+
+def instructions_hook(log: Path) -> dict[str, Any]:
+    """A hook that appends one JSON line to `log` for every memory file or rule Claude Code loads.
+
+    It travels in --settings, so nothing is written to the run's directory and the agent never sees it.
+    """
+    command = f"cat >> '{log}'; echo >> '{log}'"
+    return {"InstructionsLoaded": [{"hooks": [{"type": "command", "command": command}]}]}
+
+
+def read_instructions_log(log: Path, workdir: Path) -> list[dict[str, str]]:
+    """What the hook recorded, with each path relative to the run's directory when it is inside it."""
+    if not log.is_file():
+        return []
+    root = workdir.resolve()
+    loaded = []
+    for line in log.read_text(encoding="utf-8").splitlines():  # pragma: no mutate (same on a UTF-8 host)
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # the blank line between two events, or a hook that printed something else
+        if not isinstance(event, dict) or event.get("hook_event_name") != "InstructionsLoaded":
+            continue
+        file_path = event.get("file_path")
+        if not isinstance(file_path, str):
+            continue
+        path = Path(file_path)
+        seen_at = path.relative_to(root).as_posix() if path.is_relative_to(root) else file_path
+        loaded.append({"path": seen_at, "reason": str(event.get("load_reason") or "")})
+    return loaded
 
 
 def _install(workdir: Path, skill: Skill) -> None:
@@ -204,10 +239,16 @@ class ClaudeRunner:
         return self._run(prompt, prepare, capture)
 
     def _run(self, prompt: str, prepare: Callable[[Path], None], capture: tuple[str, ...]) -> RunRecord:
-        with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:  # pragma: no mutate (name only)
-            workdir = Path(tmp)
+        with (
+            tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp,  # pragma: no mutate (name only)
+            tempfile.TemporaryDirectory(prefix="skill-evals-hooks-") as hooks_tmp,  # pragma: no mutate (name only)
+        ):
+            workdir = Path(tmp).resolve()
             prepare(workdir)
-            cmd = build_command(prompt, self.config)
+            # Outside the run's directory, so the agent cannot read or change what the hook records.
+            name = "instructions.jsonl"  # pragma: no mutate (name only)
+            log = Path(hooks_tmp) / name if self.config.record_instructions else None
+            cmd = build_command(prompt, self.config, log)
             try:
                 proc = subprocess.run(
                     cmd,
@@ -228,6 +269,8 @@ class ClaudeRunner:
                 record.error = f"exit code {proc.returncode}: {proc.stderr.strip()[:300]}"
             if capture:
                 record.captured_files = capture_files(workdir, capture)
+            if log is not None:
+                record.instructions_loaded = read_instructions_log(log, workdir)
             return record
 
 

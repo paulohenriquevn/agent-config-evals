@@ -64,7 +64,7 @@ def build_config_meta(
     records: Iterable[RunRecord],
     cli: str,
     n: int,
-    seed: int,
+    seed: int | None,
 ) -> dict[str, Any]:
     """The receipt of a run on an agent configuration: what was tested, with which cases, on what."""
     return {

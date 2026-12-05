@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - `obey <suite> --config <dir>` measures an agent configuration: `CLAUDE.md`, `AGENTS.md`, rules, subagents and skills, read from a project root or from a directory shaped like `~/.claude`. Each case names the `artifact` it tests, and runs with the whole configuration and with the configuration minus that file. The report gives, per artifact, how often it was followed with a 95% interval, the rate without it, the paired difference and the verdict, and the exit code follows `compare`, decided by the worst artifact. `validate <suite> --config <dir>` checks a suite without running it. (#62)
 - Checks on what a run did and on the files it left, for `compare`, `regrade` and `obey`: `command` and `not_command` (a regex over every Bash command), `tool` and `not_tool` (a tool the agent called), `file_exists` and `file_regex` (a file in the run's working directory). Reports store the input of every tool call and the files the checks read, so `regrade` can grade them again. (#62)
+- `route <suite> --config <dir>` measures whether a prompt reaches the part of the configuration written for it. `routing.yaml` lists prompts that name a subagent (`agent`) or a memory file or rule (`loads`) and say whether the prompt should reach it. The report gives hits per prompt and precision and recall per subagent and per file. Prompts run in a copy of `<suite>/files/`, and `validate <suite> --config <dir>` checks `routing.yaml` without a run. (#64)
 
 ### Changed
 

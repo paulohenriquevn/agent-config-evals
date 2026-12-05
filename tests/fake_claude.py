@@ -9,6 +9,10 @@
 - An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
   and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
 - An agent run with the skill `helper` installed calls it when the prompt mentions "table".
+- An agent run whose prompt mentions "zebra-77" delegates to the subagent zebra-reporter when the working directory
+  has a subagent file.
+- When --settings carries an InstructionsLoaded hook, the hook runs for CLAUDE.md, for each rule without
+  frontmatter, and for a rule with frontmatter when the prompt names src/app.py.
 - An agent run whose prompt mentions "branch" creates one with a Bash call: `git switch` when a CLAUDE.md in its
   working directory mentions it, `git checkout` otherwise.
 - An agent run whose prompt mentions "crash" ends with an error result, and one that mentions "denied" reports
@@ -23,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +37,25 @@ PROPOSED = "Use when the user asks for a demo or mentions zebra codes."
 def between(text: str, tag: str) -> str:
     match = re.search(rf"<{tag}>\n(.*?)\n</{tag}>", text, re.DOTALL)
     return match.group(1) if match else ""
+
+
+def report_loads(argv: list[str], prompt: str) -> None:
+    """Run the InstructionsLoaded hook of --settings as Claude Code would: memory and rules without `paths` at
+    the start, and a rule with `paths` only when the prompt names a Python file under src/."""
+    if "--settings" not in argv:
+        return
+    hooks = json.loads(argv[argv.index("--settings") + 1]).get("hooks", {}).get("InstructionsLoaded", [])
+    loads = [(Path("CLAUDE.md"), "session_start")] if Path("CLAUDE.md").is_file() else []
+    for rule in sorted(Path(".claude/rules").glob("*.md")):
+        scoped = rule.read_text().startswith("---")
+        if not scoped:
+            loads.append((rule, "session_start"))
+        elif "src/app.py" in prompt:
+            loads.append((rule, "path_glob_match"))
+    for path, reason in loads:
+        payload = {"hook_event_name": "InstructionsLoaded", "file_path": str(path.resolve()), "load_reason": reason}
+        for hook in (h for entry in hooks for h in entry["hooks"]):
+            subprocess.run(hook["command"], shell=True, input=json.dumps(payload), text=True, check=True)
 
 
 def main(argv: list[str]) -> int:
@@ -48,6 +72,7 @@ def main(argv: list[str]) -> int:
             f.write(json.dumps(entry) + "\n")
 
     prompt = argv[argv.index("-p") + 1]
+    report_loads(argv, prompt)
     events: list[dict[str, object]] = [{"type": "system", "subtype": "init", "model": "fake-model"}]
     if "<rubric>" in prompt:
         answer = json.dumps({"pass": "ZEBRA" in between(prompt, "answer"), "reason": "checked for ZEBRA"})
@@ -62,6 +87,10 @@ def main(argv: list[str]) -> int:
     elif "crash" in prompt:
         print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
         return 0
+    elif "zebra-77" in prompt and any(Path(".claude/agents").glob("*.md")):
+        delegation = {"type": "tool_use", "name": "Agent", "input": {"subagent_type": "zebra-reporter"}}
+        events.append({"type": "assistant", "message": {"content": [delegation]}})
+        answer = "the reporter says ZEBRA-OK"
     elif "branch" in prompt:
         memory = Path("CLAUDE.md")
         obeys = memory.is_file() and "git switch" in memory.read_text()
