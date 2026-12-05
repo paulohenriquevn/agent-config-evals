@@ -23,7 +23,9 @@ from skill_evals.spec import (
     validate,
 )
 
-CHECK_TYPES = "contains, not_contains, regex, not_regex, rubric"
+CHECK_TYPES = (
+    "contains, not_contains, regex, not_regex, rubric, command, not_command, tool, not_tool, file_exists, file_regex"
+)
 CASE_KEYS = "prompt, checks, preference, reference, known_good, known_bad, split"
 CASE = "evals/cases/example/outcome.yaml"
 TRIGGERS = "evals/triggers.yaml"

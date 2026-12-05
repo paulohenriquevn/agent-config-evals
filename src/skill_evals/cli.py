@@ -1,4 +1,4 @@
-"""Command line: new, validate, lint, triggers, compare, diff, calibrate."""
+"""Command line: new, validate, lint, triggers, compare, obey, optimize, regrade, diff, calibrate."""
 
 from __future__ import annotations
 
@@ -16,23 +16,26 @@ from typing import Any
 import yaml
 
 from . import __version__
+from .agent_config import load_agent_config
 from .checks import ClaudeJudge, ClaudePairJudge
 from .evals import (
     CalibrationReport,
     CompareReport,
     LabeledAnswer,
+    ObeyReport,
     RegradeError,
     TriggerReport,
     case_files_hash,
     case_prompt_hash,
     run_calibration,
     run_compare,
+    run_obey,
     run_regrade,
     run_triggers,
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
-from .receipt import DiffError, build_meta, diff_reports, tree_hash
+from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tree_hash
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
 from .spec import (
@@ -44,10 +47,12 @@ from .spec import (
     legacy_case_files,
     load_cases,
     load_skill,
+    load_suite,
     load_triggers,
     read_skill_definition,
     strict_yaml_warning,
     validate,
+    validate_suite,
 )
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
@@ -63,6 +68,12 @@ def compare_exit_code(report: CompareReport) -> int:
         if arm.results and all(r.is_error for r in arm.results):
             return EXIT_INFRASTRUCTURE
     return {"helps": EXIT_OK, "hurts": EXIT_WORSE}.get(report.verdict, EXIT_INCONCLUSIVE)
+
+
+def obey_exit_code(report: ObeyReport) -> int:
+    """The worst artifact decides: 5 no result, 4 one hurts, 3 one shows no clear difference, 0 all help."""
+    codes = {compare_exit_code(artifact) for artifact in report.artifacts}
+    return next((code for code in (EXIT_INFRASTRUCTURE, EXIT_WORSE, EXIT_INCONCLUSIVE) if code in codes), EXIT_OK)
 
 
 def _pct(value: float | None) -> str:
@@ -139,7 +150,7 @@ def _memory(args: argparse.Namespace) -> str | None:
 
 def _memory_file(path: str) -> str:
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
     except OSError as exc:
         raise argparse.ArgumentTypeError(f"cannot read {path}: {exc.strerror or exc}") from exc
 
@@ -153,6 +164,8 @@ def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = (), memory
         allow_tools=tuple(args.allow_tools),
         neighbours=neighbours,
         memory=memory,
+        # Only the commands that run the agent have the flag; the others keep the sandbox on.
+        sandbox="no_sandbox" not in vars(args) or not args.no_sandbox,
     )
 
 
@@ -174,7 +187,23 @@ def cmd_new(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _validate_suite(args: argparse.Namespace) -> int:
+    config = load_agent_config(Path(args.config))
+    issues = validate_suite(Path(args.skill), config)
+    for issue in issues:
+        print(issue)
+    if issues:
+        print(f"{len(issues)} problem(s)", file=sys.stderr)
+        return EXIT_INVALID
+    cases = load_suite(Path(args.skill))
+    print(f"{len(cases)} case(s) over {len({case.artifact for case in cases})} artifact(s)")
+    print("ok")
+    return EXIT_OK
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
+    if args.config:
+        return _validate_suite(args)
     # Before the issues, since a skill whose only cases are case.yaml also fails with "needs at least one".
     for legacy in legacy_case_files(Path(args.skill)):
         print(
@@ -370,6 +399,70 @@ def cmd_compare(args: argparse.Namespace) -> int:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
     return _report_exit(report)
+
+
+def print_obey(report: ObeyReport) -> None:
+    for artifact in report.artifacts:
+        with_it, without_it = artifact.with_skill, artifact.without_skill
+        assert without_it is not None, "obey always runs both arms"
+        interval = artifact.interval()
+        assert interval is not None, "both arms ran every case"
+        value, low, high = interval
+        errors = with_it.errors + without_it.errors
+        print(
+            f"  {artifact.skill}  obeyed {_pct(with_it.operational_pass_rate)}"
+            f" ({sum(with_it.admitted)}/{len(with_it.admitted)})"
+            f"  without it {_pct(without_it.operational_pass_rate)}"
+            f" ({sum(without_it.admitted)}/{len(without_it.admitted)})"
+            f"  difference {value:+.0%} [{low:+.0%}, {high:+.0%}]  verdict: {artifact.verdict}"
+            f"{f'  errors {errors}' if errors else ''}"
+        )
+        denied = sum(bool(r.run.permission_denials) for arm in (with_it, without_it) for r in arm.results)
+        if denied:
+            print(
+                f"    warning: {denied} run(s) had a tool call denied; pass --allow-tools if the case needs that tool"
+            )
+    print(f"verdict: {report.verdict}  cost ${report.cost_usd:.4f}")
+
+
+def cmd_obey(args: argparse.Namespace) -> int:
+    config = load_agent_config(Path(args.config))
+    suite = Path(args.suite)
+    issues = validate_suite(suite, config)
+    for issue in issues:
+        print(issue)
+    if issues:
+        print(f"{len(issues)} problem(s)", file=sys.stderr)
+        return EXIT_INVALID
+    cases = _in_split(load_suite(suite), args.split)
+    if not cases:
+        print(f"error: no cases in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
+    run_config = _config(args)
+    judge_runner = _judge_runner(args)
+    report = run_obey(
+        config,
+        cases,
+        ClaudeRunner(run_config),
+        ClaudeJudge(judge_runner),
+        args.n,
+        seed=args.seed,
+        workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
+        pair_judge=ClaudePairJudge(judge_runner),
+    )
+    print_obey(report)
+    data = report.to_dict()
+    data["meta"] = build_config_meta(
+        "obey", config.sha256(), suite, report.records, cli_version(args.claude_bin), args.n, args.seed
+    )
+    data["meta"].update(
+        judge_model=args.model,
+        split=args.split,
+        allow_tools=sorted(args.allow_tools),
+        sandbox=run_config.sandbox,
+    )
+    print(f"report: {_write_report(Path(args.out), 'obey', data)}")
+    return obey_exit_code(report)
 
 
 def _case_test_set(cases: list[OutcomeCase]) -> str | None:
@@ -624,7 +717,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_new)
 
     p = sub.add_parser("validate", help="check SKILL.md and the eval files")
-    p.add_argument("skill")
+    p.add_argument("skill", help="a skill directory, or with --config the directory of a configuration suite")
+    p.add_argument("--config", metavar="DIR", help="check a configuration suite against this agent configuration")
     p.set_defaults(func=cmd_validate)
 
     p = sub.add_parser("lint", help="check a set of skills offline: description length, budget and overlap")
@@ -663,14 +757,31 @@ def build_parser() -> argparse.ArgumentParser:
             help="write this file as CLAUDE.md in every agent run, in both arms (repeatable, joined in order)",
         )
 
-    def run_options(p: argparse.ArgumentParser) -> None:
-        p.add_argument("skill")
+    def tool_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--allow-tools",
+            nargs="*",
+            default=[],
+            choices=DEFAULT_BLOCKED_TOOLS,
+            help="unblock and grant tools that are blocked by default",
+        )
+        p.add_argument(
+            "--no-sandbox",
+            action="store_true",
+            help="let allowed Bash, Write and Edit reach the network and write outside the run's directory",
+        )
+
+    def split_option(p: argparse.ArgumentParser) -> None:
         p.add_argument(
             "--split",
             choices=("dev", "test", "all"),
             default="dev",
             help="which prompts or cases to run: dev (default), the held-back test set, or all",
         )
+
+    def run_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("skill")
+        split_option(p)
         p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
         claude_options(p)
         memory_option(p)
@@ -681,13 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="DIR",
             help="install another skill next to this one, in both arms (repeatable)",
         )
-        p.add_argument(
-            "--allow-tools",
-            nargs="*",
-            default=[],
-            choices=DEFAULT_BLOCKED_TOOLS,
-            help="unblock and grant tools that are blocked by default",
-        )
+        tool_options(p)
 
     p = sub.add_parser("triggers", help="measure when the skill fires")
     run_options(p)
@@ -726,6 +831,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_compare)
+
+    p = sub.add_parser("obey", help="measure whether each file of an agent configuration is followed")
+    p.add_argument("suite", help="directory with cases/<name>/outcome.yaml, each naming the artifact it tests")
+    p.add_argument(
+        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
+    )
+    split_option(p)
+    p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
+    claude_options(p)
+    tool_options(p)
+    p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
+    p.set_defaults(func=cmd_obey)
 
     p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
     p.add_argument("report", help="compare.json written by compare or regrade")

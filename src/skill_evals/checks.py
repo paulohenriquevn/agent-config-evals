@@ -152,6 +152,24 @@ class ClaudePairJudge:
         return winner, reason, record.cost_usd
 
 
+def run_check_passes(check: Check, run: RunRecord) -> bool:
+    """Grade a check on what the run did or on the files it left. No model is involved."""
+    if check.type in ("command", "not_command"):
+        matched = any(re.search(check.value, command, re.MULTILINE) for command in run.commands())
+        return matched if check.type == "command" else not matched
+    if check.type == "tool":
+        return check.value in run.tools_used
+    if check.type == "not_tool":
+        return check.value not in run.tools_used
+    if check.type in ("file_exists", "file_regex"):
+        assert check.path is not None, "a workspace check always names its file"
+        content = run.captured_files.get(check.path)
+        if check.type == "file_exists" or content is None:
+            return content is not None
+        return re.search(check.value, content, re.MULTILINE) is not None
+    raise ValueError(f"{check.type!r} is not a check on the run")
+
+
 def evaluate_check(check: Check, text: str, judge: Judge | None, reference: str | None = None) -> CheckResult:
     if check.is_deterministic:
         return CheckResult(check, deterministic_check_passes(check, text))
@@ -169,4 +187,13 @@ def evaluate_check(check: Check, text: str, judge: Judge | None, reference: str 
 def evaluate_case(case: OutcomeCase, run: RunRecord, judge: Judge | None) -> CaseResult:
     if run.is_error:
         return CaseResult(case.name, run, [])
-    return CaseResult(case.name, run, [evaluate_check(c, run.final_text, judge, case.reference) for c in case.checks])
+    return CaseResult(
+        case.name,
+        run,
+        [
+            CheckResult(c, run_check_passes(c, run))
+            if c.is_on_run
+            else evaluate_check(c, run.final_text, judge, case.reference)
+            for c in case.checks
+        ],
+    )

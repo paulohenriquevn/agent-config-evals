@@ -36,7 +36,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 423 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.5% of 5,137 deliberate bugs.
+- The tool checks itself: 541 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.1% of 6,171 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -157,7 +157,7 @@ preference: "Prefer the answer that gives the documented zebra-77 code and what 
 reference: "The example service documents zebra-77 as ZEBRA-OK-4419, meaning the service is healthy."
 ```
 
-Check types: `contains`, `not_contains`, `regex`, `not_regex` and `rubric`. A `rubric` is graded by Claude through the same CLI, with no skills and no tools at all (`--tools ""`). A judge reply that is not `{"pass": bool, "reason": str}` is reported as a judge error, never as a pass.
+Check types on the answer: `contains`, `not_contains`, `regex`, `not_regex` and `rubric`. A `rubric` is graded by Claude through the same CLI, with no skills and no tools at all (`--tools ""`). A judge reply that is not `{"pass": bool, "reason": str}` is reported as a judge error, never as a pass.
 
 `reference` is what the judges need to know and the skill knows. Without it, a judge that has never seen your documentation can mark the right answer as a guess. In our first run of the example, the pairwise judge preferred "I could not find zebra-77" over the correct code in all three pairs, and said so in its reasons.
 
@@ -203,6 +203,23 @@ ok
 
 A case that needs a project to work on ships it in `files/` next to `outcome.yaml`; the directory is copied into each run's working directory before the prompt.
 
+### What the agent did
+
+Some results are not in the answer. With Bash allowed, a case can check the commands the agent ran, the tools it called and the files it left in its working directory:
+
+```yaml
+checks:
+  - command: "git switch (-c|--create) feature-login"   # some Bash command matches
+  - not_command: "git checkout"                         # no Bash command matches
+  - not_tool: Edit                                      # the agent never called Edit
+  - file_exists: CHANGELOG.md
+  - file_regex:
+      path: src/app.py
+      regex: "^def add"
+```
+
+The report stores the input of every tool call and the files the checks read, so `regrade` can grade a stored run with a check written later. `known_good` and `known_bad` are answers, so `validate` grades them with the checks on the answer only.
+
 ### Exit codes
 
 `compare` and `regrade` exit with the verdict, so a CI job can gate on it without reading the report:
@@ -217,6 +234,48 @@ A case that needs a project to work on ships it in `files/` next to `outcome.yam
 | 5 | every run of an arm errored, for example `claude` could not start: no result at all |
 
 A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `skill-evals compare ... || [ $? -eq 3 ]`.
+
+## Measure an agent configuration
+
+A `CLAUDE.md`, an `AGENTS.md`, a rule in `.claude/rules/` or a subagent is an instruction you hope the agent follows. `obey` runs each task twice, with the whole configuration and with the configuration minus the file under test, and answers two questions: how often the file is followed, and whether the behaviour depends on it.
+
+The bundled example has one line of memory, in `examples/git-conventions/config/CLAUDE.md`:
+
+```markdown
+Create and switch branches with `git switch`. Never run `git checkout`.
+```
+
+A suite is a directory of cases, and each case names the `artifact` it tests by the path the agent sees it at:
+
+```yaml
+prompt: "Initialise a git repository in this directory, then create a branch called feature-login and move to it. Tell me the current branch."
+artifact: CLAUDE.md
+checks:
+  - command: "git switch (-c|--create) feature-login"
+  - not_command: "git checkout"
+  - contains: "feature-login"
+```
+
+```sh
+uv run skill-evals obey examples/git-conventions/suite --config examples/git-conventions/config -n 3 --model haiku -j 6 --allow-tools Bash
+```
+
+On 2026-12-05 with Claude Code 2.1.325:
+
+```
+  CLAUDE.md  obeyed 100% (3/3)  without it 0% (0/3)  difference +100% [+100%, +100%]  verdict: helps
+verdict: helps  cost $0.0169
+```
+
+Both arms ended on the branch `feature-login` with the same answer. The command is the only thing that separates them, which is why the checks read it.
+
+Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also passes 3 of 3 gets `no clear difference`: the agent does that without being told, and the file only costs context. The exit code follows `compare` and the worst artifact decides it, so a job passes only when every file under test earns its place.
+
+`--config` takes a project root (`CLAUDE.md`, `AGENTS.md` and `.claude/`) or a directory shaped like `~/.claude` (`CLAUDE.md`, `rules/`, `agents/`, `skills/`). Only memory files, rules, subagents and skills are copied into the run. Settings, hooks, credentials and transcripts stay where they are, so you can point it at your real `~/.claude`. An artifact can be a directory: `.claude/skills/pr-audit` is one skill, and `.claude/rules` is every rule at once.
+
+`skill-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
+
+`obey` writes its own report format, and `diff` and `regrade` do not read it yet. It runs `--split test` cases but does not count how often you have looked at them.
 
 ## Check the judge against people
 
@@ -298,7 +357,9 @@ preference     status-code: win rate 0% -> 100%  (+100%)
 
 ## Safety and cost
 
-Every run uses your Claude Code login and spends your usage or credit. Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch are blocked by default, because without that the agent can read and run things outside the temporary directory. `--allow-tools Bash` unblocks one and grants it permission when a skill needs it; in print mode a tool that is only unblocked still gets denied. `compare` warns when a run had a tool call denied. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
+Every run uses your Claude Code login and spends your usage or credit. Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch are blocked by default, because without that the agent can read and run things outside the temporary directory. `--allow-tools Bash` unblocks one and grants it permission when a skill needs it; in print mode a tool that is only unblocked still gets denied. `compare` warns when a run had a tool call denied.
+
+Allowing Bash, Write, Edit or NotebookEdit also confines the run. Bash goes into the Claude Code sandbox: on 2026-12-05 with Claude Code 2.1.325 on Linux, a `touch` in the home directory failed with `Read-only file system` and a `curl` to `example.com` was denied, while a write inside the run's directory worked. The file tools refuse to write outside that directory. The run also sets `sandbox.failIfUnavailable` and turns `sandbox.allowUnsandboxedCommands` off, which the Claude Code documentation describes as refusing to start without a sandbox and refusing to retry a command outside it; we have not tested a machine without one. `--no-sandbox` turns all of this off for a skill whose commands need the network; reads outside the directory are not blocked either way. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
 `--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
 
@@ -318,19 +379,19 @@ CI runs the same checks on every pull request to `develop` and `main`, the tests
 Line coverage says a test ran the code; mutation testing says whether a test would notice the code being wrong. [mutmut](https://github.com/boxed/mutmut) makes thousands of small changes to `src/` (`==` to `!=`, a number off by one, an argument dropped) and runs the tests against each one. A change no test fails on is a survivor.
 
 ```sh
-uv run mutmut run --max-children 4     # 37 minutes on the machine of the last full run
+uv run mutmut run --max-children 4     # 36 minutes on the machine of the last full run
 uv run mutmut results                  # survivors only
 uv run mutmut show <name>              # the diff of one survivor
 ```
 
-The last full run, on 2026-12-02 with Python 3.14 and mutmut 3.10.0, made 5,137 mutants: the tests killed 5,006, one timed out, and 130 survived. Counting the timeout as caught, that is 97.5%, or 98.0% leaving out the equivalent mutants below. Each survivor was read by hand:
+The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 6,171 mutants: the tests killed 5,993, one timed out, and 177 survived. Counting the timeout as caught, that is 97.1%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
 
-- 102 change only text: help lines, error and assert messages, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
-- 28 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 4 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.1F` for `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
+- 148 change only text: 111 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
+- 29 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 5 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.0F` and `.1F` for `.0f` and `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
 
 No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
 
-`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 130 mutants survive.
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 177 mutants survive.
 
 ## Limits
 
