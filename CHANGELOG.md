@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `obey <suite> --config <dir>` measures an agent configuration: `CLAUDE.md`, `AGENTS.md`, rules, subagents and skills, read from a project root or from a directory shaped like `~/.claude`. Each case names the `artifact` it tests, and runs with the whole configuration and with the configuration minus that file. The report gives, per artifact, how often it was followed with a 95% interval, the rate without it, the paired difference and the verdict, and the exit code follows `compare`, decided by the worst artifact. `validate <suite> --config <dir>` checks a suite without running it. (#62)
+- Checks on what a run did and on the files it left, for `compare`, `regrade` and `obey`: `command` and `not_command` (a regex over every Bash command), `tool` and `not_tool` (a tool the agent called), `file_exists` and `file_regex` (a file in the run's working directory). Reports store the input of every tool call and the files the checks read, so `regrade` can grade them again. (#62)
+
+### Changed
+
+- `--allow-tools` with Bash, Write, Edit or NotebookEdit now confines the run: Bash goes into the Claude Code sandbox, with no network and no writes outside the run's directory, and the file tools refuse to write outside it. The run asks Claude Code to refuse to start where the sandbox is unavailable. `--no-sandbox` restores the old behaviour, for a skill whose commands need the network. (#62)
+
 ### Fixed
 
 - The bundled `examples/zebra-probe` loads again. Its case was still named `case.yaml`, which 0.8.0 stopped reading, so every README command on the example exited with 1. (#61)

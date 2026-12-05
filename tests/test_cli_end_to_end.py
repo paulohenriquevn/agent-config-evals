@@ -116,6 +116,14 @@ def test_triggers_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> 
         "WebSearch",
         "--allowedTools",
         "Bash",
+        # Allowing a tool that runs commands turns the sandbox on.
+        "--settings",
+        json.dumps(
+            {
+                "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
+                "permissions": {"blockWritesOutsideWorkingDirectories": True},
+            }
+        ),
         "--model",
         "haiku",
         "--max-budget-usd",
@@ -351,6 +359,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "neighbour": [],
                 "memory": [],
                 "allow_tools": [],
+                "no_sandbox": False,
             },
         ),
         (
@@ -368,11 +377,31 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "neighbour": [],
                 "memory": [],
                 "allow_tools": [],
+                "no_sandbox": False,
                 "no_baseline": False,
                 "baseline": None,
                 "seed": 0,
             },
         ),
+        (
+            ["obey", "suite", "--config", "cfg"],
+            {
+                "suite": "suite",
+                "config": "cfg",
+                "split": "dev",
+                "n": 3,
+                "jobs": 1,
+                "model": None,
+                "timeout": 300.0,
+                "max_budget_usd": None,
+                "claude_bin": "claude",
+                "out": "runs",
+                "allow_tools": [],
+                "no_sandbox": False,
+                "seed": 0,
+            },
+        ),
+        (["validate", "s"], {"skill": "s", "config": None}),
         (
             ["optimize", "s", "--max-cost-usd", "2"],
             {

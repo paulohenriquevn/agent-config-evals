@@ -14,9 +14,9 @@ from skill_evals.stream import RunRecord
 from .conftest import FakeRunner
 
 RUN_KEYS = {
-    "case", "checks", "checks[].detail", "checks[].passed", "checks[].type", "cost_usd", "duration_ms", "error",
-    "final_text", "input_tokens", "is_error", "model", "num_turns", "output_tokens", "passed", "permission_denials",
-    "run_is_error", "skill_fired", "skills_invoked", "tools_used",
+    "captured_files", "case", "checks", "checks[].detail", "checks[].passed", "checks[].type", "cost_usd",
+    "duration_ms", "error", "final_text", "input_tokens", "is_error", "model", "num_turns", "output_tokens", "passed",
+    "permission_denials", "run_is_error", "skill_fired", "skills_invoked", "tool_calls", "tools_used",
 }  # fmt: skip
 ARM_KEYS = {
     "admitted", "cases", "cases.c", "cases.c.decided", "cases.c.pass_at_1", "cases.c.pass_hat_1", "cases.c.passed",

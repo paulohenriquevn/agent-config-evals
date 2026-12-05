@@ -1,29 +1,57 @@
-"""Run a prompt through headless Claude Code, with or without the skill under test.
+"""Run a prompt through headless Claude Code, with or without what is under test.
 
 Isolation comes from two things: each run gets a fresh temporary directory, and
-`--setting-sources project` keeps the user's own skills (~/.claude/skills) out of
-the session. The "with" arm copies the skill into <tmp>/.claude/skills/<name>/;
-the "without" arm has no .claude directory at all.
+`--setting-sources project` keeps the user's own configuration (~/.claude) out of
+the session. For a skill, the "with" arm copies it into <tmp>/.claude/skills/<name>/
+and the "without" arm has no .claude directory at all. For an agent configuration,
+one arm installs all of it and the other leaves one artifact out.
 """
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
+from .agent_config import AgentConfig
 from .spec import Skill
 from .stream import RunRecord, parse_stream
 
 # Tools that touch the machine outside the temporary directory, or the network.
 DEFAULT_BLOCKED_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch")
+# Tools that run commands or write files. Allowing one turns the sandbox on.
+EXEC_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
+# A captured file larger than this is cut; a check never needs more, and the report stores what was captured.
+CAPTURE_MAX_CHARS = 200_000
 
 
 class Runner(Protocol):
-    def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord: ...
+    """Runs one prompt. `capture` names files to read back from the working directory after the run.
+
+    Callers pass `capture` only when a check needs a file, so a runner that never writes files can leave it out.
+    """
+
+    def __call__(
+        self, prompt: str, skill: Skill | None, files: Path | None = None, capture: tuple[str, ...] = ()
+    ) -> RunRecord: ...
+
+
+class ConfigRunner(Protocol):
+    """Runs one prompt with an agent configuration installed, whole or without one artifact."""
+
+    def run_config(
+        self,
+        prompt: str,
+        config: AgentConfig,
+        without: str | None = None,
+        files: Path | None = None,
+        capture: tuple[str, ...] = (),
+    ) -> RunRecord: ...
 
 
 @dataclass
@@ -39,10 +67,27 @@ class RunConfig:
     memory: str | None = None
     # The judge needs no tools: with read access it inspects its own workspace instead of grading.
     no_tools: bool = False
+    # Confine a run that may execute commands or write files. Turning it off lets the agent reach the network
+    # and write anywhere the user can.
+    sandbox: bool = True
     extra_args: tuple[str, ...] = field(default_factory=tuple)
 
     def blocked_tools(self) -> list[str]:
         return [tool for tool in DEFAULT_BLOCKED_TOOLS if tool not in self.allow_tools]
+
+    def sandbox_settings(self) -> dict[str, Any] | None:
+        """Settings that confine the run to its working directory, or None when nothing needs confining.
+
+        Bash runs in the OS sandbox: no writes outside the working directory and no network. The run refuses
+        to start where the sandbox is unavailable, and the agent cannot retry a command outside it. The file
+        tools are not covered by that sandbox, so they get their own block on writes outside the directory.
+        """
+        if self.no_tools or not self.sandbox or not any(tool in EXEC_TOOLS for tool in self.allow_tools):
+            return None
+        return {
+            "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
+            "permissions": {"blockWritesOutsideWorkingDirectories": True},
+        }
 
 
 def build_command(prompt: str, config: RunConfig) -> list[str]:
@@ -66,6 +111,9 @@ def build_command(prompt: str, config: RunConfig) -> list[str]:
         if config.allow_tools:
             # Not being disallowed is not enough: in print mode a tool that needs approval is denied.
             cmd += ["--allowedTools", *config.allow_tools]
+    settings = config.sandbox_settings()
+    if settings is not None:
+        cmd += ["--settings", json.dumps(settings)]
     if config.model:
         cmd += ["--model", config.model]
     if config.max_budget_usd is not None:
@@ -97,12 +145,30 @@ def prepare_workspace(
         shutil.copytree(files, workdir, dirs_exist_ok=True)
     if memory is not None:
         # --setting-sources project loads a CLAUDE.md from the working directory.
-        (workdir / "CLAUDE.md").write_text(memory, encoding="utf-8")
+        (workdir / "CLAUDE.md").write_text(memory, encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
     for neighbour in neighbours:
         if skill is None or neighbour.name != skill.name:
             _install(workdir, neighbour)
     if skill is not None:
         _install(workdir, skill)
+
+
+def capture_files(workdir: Path, paths: tuple[str, ...]) -> dict[str, str | None]:
+    """The text of each file under `workdir`, or None for one that is missing, a directory or a link out of it."""
+    root = workdir.resolve()
+    captured: dict[str, str | None] = {}
+    for rel in paths:
+        target = (root / rel).resolve()
+        if target.is_file() and target.is_relative_to(root):
+            # A file that is not text is still captured, so a check on it fails instead of the run crashing.
+            text = target.read_text(
+                encoding="utf-8",  # pragma: no mutate (same on a UTF-8 host)
+                errors="replace",
+            )
+            captured[rel] = text[:CAPTURE_MAX_CHARS]
+        else:
+            captured[rel] = None
+    return captured
 
 
 class ClaudeRunner:
@@ -111,10 +177,36 @@ class ClaudeRunner:
     def __init__(self, config: RunConfig | None = None) -> None:
         self.config = config or RunConfig()
 
-    def __call__(self, prompt: str, skill: Skill | None, files: Path | None = None) -> RunRecord:
+    def __call__(
+        self, prompt: str, skill: Skill | None, files: Path | None = None, capture: tuple[str, ...] = ()
+    ) -> RunRecord:
+        def prepare(workdir: Path) -> None:
+            prepare_workspace(workdir, skill, self.config.neighbours, files, self.config.memory)
+
+        return self._run(prompt, prepare, capture)
+
+    def run_config(
+        self,
+        prompt: str,
+        config: AgentConfig,
+        without: str | None = None,
+        files: Path | None = None,
+        capture: tuple[str, ...] = (),
+    ) -> RunRecord:
+        """Run with the configuration installed, leaving out the artifact `without` names."""
+
+        def prepare(workdir: Path) -> None:
+            if files is not None:
+                # Fixtures first, so a fixture can never replace the configuration.
+                shutil.copytree(files, workdir, dirs_exist_ok=True)
+            config.install(workdir, without)
+
+        return self._run(prompt, prepare, capture)
+
+    def _run(self, prompt: str, prepare: Callable[[Path], None], capture: tuple[str, ...]) -> RunRecord:
         with tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp:  # pragma: no mutate (name only)
             workdir = Path(tmp)
-            prepare_workspace(workdir, skill, self.config.neighbours, files, self.config.memory)
+            prepare(workdir)
             cmd = build_command(prompt, self.config)
             try:
                 proc = subprocess.run(
@@ -134,6 +226,8 @@ class ClaudeRunner:
             if proc.returncode != 0 and not record.is_error:
                 record.is_error = True
                 record.error = f"exit code {proc.returncode}: {proc.stderr.strip()[:300]}"
+            if capture:
+                record.captured_files = capture_files(workdir, capture)
             return record
 
 

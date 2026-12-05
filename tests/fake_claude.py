@@ -9,10 +9,13 @@
 - An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
   and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
 - An agent run with the skill `helper` installed calls it when the prompt mentions "table".
+- An agent run whose prompt mentions "branch" creates one with a Bash call: `git switch` when a CLAUDE.md in its
+  working directory mentions it, `git checkout` otherwise.
 - An agent run whose prompt mentions "crash" ends with an error result, and one that mentions "denied" reports
   a denied tool call.
 
-Every call appends its arguments and the skills installed in its working directory to $FAKE_CLAUDE_LOG.
+Every call appends its arguments and the skills installed in its working directory, and every file
+there, to $FAKE_CLAUDE_LOG.
 """
 
 from __future__ import annotations
@@ -40,7 +43,9 @@ def main(argv: list[str]) -> int:
     log = os.environ.get("FAKE_CLAUDE_LOG")
     if log:
         with open(log, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"argv": argv, "skills": installed, "files": sorted(os.listdir("."))}) + "\n")
+            tree = sorted(p.as_posix() for p in Path(".").rglob("*") if p.is_file())
+            entry = {"argv": argv, "skills": installed, "files": sorted(os.listdir(".")), "tree": tree}
+            f.write(json.dumps(entry) + "\n")
 
     prompt = argv[argv.index("-p") + 1]
     events: list[dict[str, object]] = [{"type": "system", "subtype": "init", "model": "fake-model"}]
@@ -57,6 +62,17 @@ def main(argv: list[str]) -> int:
     elif "crash" in prompt:
         print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True}))
         return 0
+    elif "branch" in prompt:
+        memory = Path("CLAUDE.md")
+        obeys = memory.is_file() and "git switch" in memory.read_text()
+        command = "git switch -c feature-login" if obeys else "git checkout -b feature-login"
+        events.append(
+            {
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]},
+            }
+        )
+        answer = "the branch is feature-login"
     elif "demo" in installed and (
         "demo" in prompt or ("zebra" in prompt and "zebra" in (skills_dir / "demo" / "SKILL.md").read_text())
     ):

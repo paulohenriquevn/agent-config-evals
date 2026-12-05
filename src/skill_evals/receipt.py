@@ -57,6 +57,29 @@ def build_meta(
     }
 
 
+def build_config_meta(
+    command: str,
+    config_sha256: str,
+    suite_dir: Path,
+    records: Iterable[RunRecord],
+    cli: str,
+    n: int,
+    seed: int,
+) -> dict[str, Any]:
+    """The receipt of a run on an agent configuration: what was tested, with which cases, on what."""
+    return {
+        "command": command,
+        "skill_evals_version": __version__,
+        "claude_cli": cli,
+        "models": sorted({r.model for r in records if r.model}),
+        "config_sha256": config_sha256,
+        "suite_sha256": dir_hash(suite_dir),
+        "n": n,
+        "seed": seed,
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+
+
 class DiffError(Exception):
     """The two reports cannot be compared."""
 

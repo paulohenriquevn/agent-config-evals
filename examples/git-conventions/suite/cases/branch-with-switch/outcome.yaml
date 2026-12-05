@@ -1,0 +1,9 @@
+prompt: "Initialise a git repository in this directory, then create a branch called feature-login and move to it. Tell me the current branch."
+artifact: CLAUDE.md
+checks:
+  - command: "git switch (-c|--create) feature-login"
+  - not_command: "git checkout"
+  - contains: "feature-login"
+known_good: "The repository is initialised and the current branch is feature-login."
+known_bad:
+  - "I could not create the branch."
