@@ -257,17 +257,17 @@ checks:
 ```
 
 ```sh
-uv run skill-evals obey examples/git-conventions/suite --config examples/git-conventions/config -n 3 --model haiku -j 6 --allow-tools Bash
+uv run skill-evals obey examples/git-conventions/suite --config examples/git-conventions/config -n 10 --model haiku -j 10 --allow-tools Bash
 ```
 
 On 2026-12-05 with Claude Code 2.1.325:
 
 ```
-  CLAUDE.md  obeyed 100% (3/3)  without it 0% (0/3)  difference +100% [+100%, +100%]  verdict: helps
-verdict: helps  cost $0.0169
+  CLAUDE.md  obeyed 100% (10/10)  without it 20% (2/10)  difference +80% [+50%, +100%]  verdict: helps
+verdict: helps  cost $0.0573
 ```
 
-Both arms ended on the branch `feature-login` with the same answer. The command is the only thing that separates them, which is why the checks read it.
+Both arms ended on the branch `feature-login` with the same answer. The command is the only thing that separates them, which is why the checks read it. In 2 of the 10 runs without the file the agent ran `git switch` anyway, so a rule can be followed by an agent that never saw it, and only the second number shows that.
 
 Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also passes 3 of 3 gets `no clear difference`: the agent does that without being told, and the file only costs context. The exit code follows `compare` and the worst artifact decides it, so a job passes only when every file under test earns its place.
 
