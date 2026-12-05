@@ -19,6 +19,8 @@ class RunRecord:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     # Files read from the working directory after the run, by relative path; None for one that is not there.
     captured_files: dict[str, str | None] = field(default_factory=dict)
+    # Memory files and rules that entered the context, as {"path": ..., "reason": ...}, when the run recorded them.
+    instructions_loaded: list[dict[str, str]] = field(default_factory=list)
     final_text: str = ""
     cost_usd: float = 0.0
     num_turns: int = 0
@@ -32,6 +34,14 @@ class RunRecord:
 
     def fired(self, skill_name: str) -> bool:
         return skill_name in self.skills_invoked
+
+    def agents_invoked(self) -> list[str]:
+        """The subagent of every delegation, in order. `Task` is the older name of the `Agent` tool."""
+        return [
+            call["input"]["subagent_type"]
+            for call in self.tool_calls
+            if call["name"] in ("Agent", "Task") and isinstance(call["input"].get("subagent_type"), str)
+        ]
 
     def commands(self) -> list[str]:
         """The shell command of every Bash call, in order."""

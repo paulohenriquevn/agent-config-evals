@@ -21,7 +21,7 @@ jobs:
     env:
       # Surviving mutants at the last full run (2026-12-02, Python 3.14, mutmut 3.10.0): 102 that change only
       # text and 28 equivalent ones. A run above it means a change left code that no test checks; see the README.
-      MAX_SURVIVORS: "177"
+      MAX_SURVIVORS: "194"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

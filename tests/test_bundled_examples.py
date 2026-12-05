@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from skill_evals.spec import load_cases, load_triggers, read_skill_definition, validate
+from skill_evals.agent_config import load_agent_config
+from skill_evals.spec import (
+    load_cases,
+    load_routing,
+    load_triggers,
+    read_skill_definition,
+    validate,
+    validate_routing,
+)
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
@@ -20,3 +28,17 @@ def test_the_zebra_probe_example_has_a_case_and_trigger_prompts() -> None:
 
 def test_the_neighbour_example_is_a_skill_definition() -> None:
     assert read_skill_definition(EXAMPLES / "neighbours" / "zebra-legacy").name == "zebra-legacy"
+
+
+def test_the_zebra_routing_example_is_valid_and_ships_the_file_its_rule_matches() -> None:
+    suite = EXAMPLES / "zebra-routing" / "suite"
+    config = load_agent_config(EXAMPLES / "zebra-routing" / "config")
+
+    assert validate_routing(suite, config) == []
+    assert {(r.kind, r.expected) for r in load_routing(suite)} == {
+        ("agent", True),
+        ("agent", False),
+        ("loads", True),
+        ("loads", False),
+    }
+    assert (suite / "files" / "src" / "app.py").is_file()

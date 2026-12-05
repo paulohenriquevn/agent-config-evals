@@ -25,7 +25,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .spec import SpecError
+from .spec import SpecError, read_frontmatter_lenient
 
 MEMORY_FILES = ("CLAUDE.md", "AGENTS.md")
 CONFIG_DIRS = ("rules", "agents", "skills")
@@ -61,6 +61,27 @@ class AgentConfig:
             target = workdir / seen_at
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+
+    def agent_names(self) -> list[str]:
+        """The subagents the configuration defines, by the name in their frontmatter."""
+        names = []
+        for source, seen_at in self.files:
+            if seen_at.startswith(".claude/agents/") and seen_at.endswith(".md"):
+                try:
+                    name = read_frontmatter_lenient(source)[0].get("name")
+                except SpecError:
+                    continue  # no frontmatter, so the file defines no subagent a prompt could be routed to
+                if isinstance(name, str) and name.strip():
+                    names.append(name)
+        return names
+
+    def instruction_files(self) -> list[str]:
+        """The files Claude Code reports a load for: CLAUDE.md and rules. It reads AGENTS.md without reporting it."""
+        return [
+            seen_at
+            for seen_at in self.artifacts()
+            if seen_at in ("CLAUDE.md", ".claude/CLAUDE.md") or seen_at.startswith(".claude/rules/")
+        ]
 
     def sha256(self) -> str:
         """Identity of what the agent sees: every installed path and its content."""

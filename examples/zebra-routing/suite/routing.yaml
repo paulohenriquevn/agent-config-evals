@@ -1,0 +1,12 @@
+- prompt: "What is the zebra-77 status code of the example service?"
+  agent: zebra-reporter
+  expected: true
+- prompt: "What does HTTP status code 404 mean?"
+  agent: zebra-reporter
+  expected: false
+- prompt: "Read src/app.py and tell me what it does."
+  loads: .claude/rules/python.md
+  expected: true
+- prompt: "What does HTTP status code 404 mean? Do not read any file."
+  loads: .claude/rules/python.md
+  expected: false

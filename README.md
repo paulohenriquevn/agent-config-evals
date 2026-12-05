@@ -36,7 +36,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 541 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.1% of 6,171 deliberate bugs.
+- The tool checks itself: 593 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 6,834 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -257,17 +257,17 @@ checks:
 ```
 
 ```sh
-uv run skill-evals obey examples/git-conventions/suite --config examples/git-conventions/config -n 3 --model haiku -j 6 --allow-tools Bash
+uv run skill-evals obey examples/git-conventions/suite --config examples/git-conventions/config -n 10 --model haiku -j 10 --allow-tools Bash
 ```
 
 On 2026-12-05 with Claude Code 2.1.325:
 
 ```
-  CLAUDE.md  obeyed 100% (3/3)  without it 0% (0/3)  difference +100% [+100%, +100%]  verdict: helps
-verdict: helps  cost $0.0169
+  CLAUDE.md  obeyed 100% (10/10)  without it 20% (2/10)  difference +80% [+50%, +100%]  verdict: helps
+verdict: helps  cost $0.0573
 ```
 
-Both arms ended on the branch `feature-login` with the same answer. The command is the only thing that separates them, which is why the checks read it.
+Both arms ended on the branch `feature-login` with the same answer. The command is the only thing that separates them, which is why the checks read it. In 2 of the 10 runs without the file the agent ran `git switch` anyway, so a rule can be followed by an agent that never saw it, and only the second number shows that.
 
 Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also passes 3 of 3 gets `no clear difference`: the agent does that without being told, and the file only costs context. The exit code follows `compare` and the worst artifact decides it, so a job passes only when every file under test earns its place.
 
@@ -276,6 +276,46 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 `skill-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
 `obey` writes its own report format, and `diff` and `regrade` do not read it yet. It runs `--split test` cases but does not count how often you have looked at them.
+
+### Which subagent is called, which rule is loaded
+
+`obey` tells you whether a file is followed once it is in the context. `route` tells you whether it got there. A subagent whose description never wins the prompt is never called, and a rule whose `paths` match nothing is never loaded, and neither failure prints an error.
+
+A suite lists prompts in `routing.yaml`. Each one names a subagent (`agent`) or a memory file or rule (`loads`), and says whether the prompt should reach it:
+
+```yaml
+- prompt: "What is the zebra-77 status code of the example service?"
+  agent: zebra-reporter
+  expected: true
+- prompt: "What does HTTP status code 404 mean?"
+  agent: zebra-reporter
+  expected: false
+- prompt: "Read src/app.py and tell me what it does."
+  loads: .claude/rules/python.md
+  expected: true
+```
+
+```bash
+uv run skill-evals route examples/zebra-routing/suite --config examples/zebra-routing/config -n 3 --model haiku -j 6
+```
+
+On 2026-12-05 with Claude Code 2.1.325:
+
+```
+  [agent zebra-reporter] [yes] 1/3  What is the zebra-77 status code of the example service?
+  [agent zebra-reporter] [no] 0/3  What does HTTP status code 404 mean?
+  [loads .claude/rules/python.md] [yes] 3/3  Read src/app.py and tell me what it does.
+  [loads .claude/rules/python.md] [no] 0/3  What does HTTP status code 404 mean? Do not read any file.
+  agent zebra-reporter  precision 100%  recall 33%
+  loads .claude/rules/python.md  precision 100%  recall 100%
+precision 100%  recall 67%  errors 0  cost $0.0251
+```
+
+The rule with `paths: src/**/*.py` loaded in every run that read `src/app.py` and in none of the others. The subagent was called in 1 of 3 runs of a prompt written for it. Three runs are too few to put a rate on that, and they are enough to show that a subagent can sit in the configuration and be skipped.
+
+Every prompt runs in a copy of `<suite>/files/` when the suite has one. A rule with `paths` loads only after the agent reads a file that matches, so the suite has to ship that file. A subagent call is read from the run's stream. A load is recorded by an `InstructionsLoaded` hook passed on the command line, which writes outside the run's directory.
+
+Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses a `loads: AGENTS.md` prompt. Use `obey` for that file. Each subagent and each file needs at least one prompt expected to reach it and one expected not to, and `validate <suite> --config <dir>` checks that before any run. `route` exits with 0 whatever the rates are, and 1 when the suite is invalid.
 
 ## Check the judge against people
 
@@ -384,14 +424,14 @@ uv run mutmut results                  # survivors only
 uv run mutmut show <name>              # the diff of one survivor
 ```
 
-The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 6,171 mutants: the tests killed 5,993, one timed out, and 177 survived. Counting the timeout as caught, that is 97.1%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
+The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 6,834 mutants: the tests killed 6,638, two timed out, and 194 survived. Counting the timeouts as caught, that is 97.2%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
 
-- 148 change only text: 111 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
+- 165 change only text: 127 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
 - 29 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 5 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.0F` and `.1F` for `.0f` and `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
 
 No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
 
-`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 177 mutants survive.
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 194 mutants survive.
 
 ## Limits
 

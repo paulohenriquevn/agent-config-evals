@@ -559,3 +559,135 @@ def _load_cases_in(cases_dir: Path) -> list[OutcomeCase]:
             )
         )
     return cases
+
+
+# --- routing ---------------------------------------------------------------------------------------
+
+ROUTING_FILE = "routing.yaml"
+ROUTE_KINDS = ("agent", "loads")
+ROUTE_KEYS = ("prompt", *ROUTE_KINDS, "expected")
+
+
+@dataclass(frozen=True)
+class RouteCase:
+    prompt: str
+    kind: str  # "agent": a subagent is called; "loads": a memory file or rule enters the context
+    target: str
+    expected: bool
+
+
+class RoutingTargets(Protocol):
+    """What routing needs from the configuration: its subagents, its files, and the ones whose load is reported."""
+
+    def agent_names(self) -> list[str]: ...
+    def artifacts(self) -> list[str]: ...
+    def instruction_files(self) -> list[str]: ...
+
+
+def routing_files(suite_dir: Path) -> Path | None:
+    """The project every routing prompt runs in, <suite>/files, when the suite has one."""
+    files = suite_dir / "files"
+    return files if files.is_dir() else None
+
+
+def has_routing(suite_dir: Path) -> bool:
+    return (suite_dir / ROUTING_FILE).is_file()
+
+
+def load_routing(suite_dir: Path) -> list[RouteCase]:
+    cases = []
+    for item in _load_yaml(suite_dir / ROUTING_FILE):
+        kind = next(k for k in ROUTE_KINDS if k in item)
+        cases.append(RouteCase(str(item["prompt"]), kind, str(item[kind]), bool(item["expected"])))
+    return cases
+
+
+def _validate_route_target(
+    file: str, where: str, kind: str, target: Any, config: RoutingTargets
+) -> list[ValidationIssue]:
+    if not _non_empty_string(target):
+        return [ValidationIssue(file, f"{where}.{kind}", "must be a non-empty string")]
+    if kind == "agent":
+        names = config.agent_names()
+        if target not in names:
+            known = ", ".join(names) or "none"
+            return [
+                ValidationIssue(
+                    file, f"{where}.agent", f"{target} is not a subagent of the configuration; it has {known}"
+                )
+            ]
+        return []
+    if target == "AGENTS.md" and target in config.artifacts():
+        return [
+            ValidationIssue(
+                file, f"{where}.loads", "Claude Code reports no load for AGENTS.md, so it cannot be measured here"
+            )
+        ]
+    files = config.instruction_files()
+    if target not in files:
+        known = ", ".join(files) or "none"
+        return [
+            ValidationIssue(
+                file,
+                f"{where}.loads",
+                f"{target} is not a memory file or rule of the configuration; it has {known}",
+            )
+        ]
+    return []
+
+
+def validate_routing(suite_dir: Path, config: RoutingTargets) -> list[ValidationIssue]:
+    """Every problem in a suite's routing.yaml, checked against the configuration it routes in."""
+    path = suite_dir / ROUTING_FILE
+    file = str(path)
+    if not path.is_file():
+        return [ValidationIssue(file, "file", f"{ROUTING_FILE} not found")]
+    try:
+        data = _load_yaml(path)
+    except SpecError as exc:
+        return [ValidationIssue(file, "yaml", str(exc))]
+    if not isinstance(data, list) or not data:
+        return [ValidationIssue(file, "root", "must be a non-empty list of {prompt, agent or loads, expected}")]
+    issues: list[ValidationIssue] = []
+    carried = [name for name in CONFIG_FIXTURE_NAMES if (suite_dir / "files" / name).exists()]
+    if carried:
+        issues.append(
+            ValidationIssue(
+                str(suite_dir / "files"), "files", f"holds {', '.join(carried)}: configuration belongs in --config"
+            )
+        )
+    expected_by_target: dict[tuple[str, str], set[bool]] = {}
+    for i, item in enumerate(data):
+        where = f"[{i}]"
+        if not isinstance(item, dict):
+            issues.append(ValidationIssue(file, where, "must be a mapping"))
+            continue
+        found = len(issues)
+        for key in item:
+            if key not in ROUTE_KEYS:
+                issues.append(
+                    ValidationIssue(file, f"{where}.{key}", f"unknown key, expected one of {', '.join(ROUTE_KEYS)}")
+                )
+        if not _non_empty_string(item.get("prompt")):
+            issues.append(ValidationIssue(file, f"{where}.prompt", "missing"))
+        kinds = [k for k in ROUTE_KINDS if k in item]
+        if len(kinds) != 1:
+            issues.append(ValidationIssue(file, where, f"needs exactly one of {', '.join(ROUTE_KINDS)}"))
+            continue
+        (kind,) = kinds
+        issues.extend(_validate_route_target(file, where, kind, item[kind], config))
+        if not isinstance(item.get("expected"), bool):
+            issues.append(ValidationIssue(file, f"{where}.expected", "must be true or false"))
+        if len(issues) == found:
+            expected_by_target.setdefault((kind, item[kind]), set()).add(item["expected"])
+    if not issues:
+        # Without a prompt that should not hit, precision has nothing to count; without one that should, recall.
+        for (_, target), seen in expected_by_target.items():
+            for wanted in (True, False):
+                if wanted not in seen:
+                    issues.append(
+                        ValidationIssue(
+                            file, "expected", f"{target} needs at least one prompt with expected: {str(wanted).lower()}"
+                        )
+                    )
+    return issues

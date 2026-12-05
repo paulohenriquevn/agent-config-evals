@@ -471,12 +471,15 @@ def test_live_git_convention_is_followed_only_with_the_memory_file() -> None:
     config = load_agent_config(EXAMPLE / "config")
     runner = ClaudeRunner(RunConfig(model="haiku", allow_tools=("Bash",), max_budget_usd=0.5))
 
-    report = run_obey(config, load_suite(EXAMPLE / "suite"), runner, None, n=1)
+    # The agent sometimes runs `git switch` untold (2 of 10 runs on 2026-12-05), so one run per arm cannot
+    # require the baseline to fail. Four can require that it fails at least once.
+    report = run_obey(config, load_suite(EXAMPLE / "suite"), runner, None, n=4, workers=8)
 
     (artifact,) = report.artifacts
-    assert artifact.with_skill.admitted == [True], artifact.with_skill.results[0].run.commands()
     assert artifact.without_skill is not None
-    assert artifact.without_skill.admitted == [False], artifact.without_skill.results[0].run.commands()
+    commands = [result.run.commands() for result in artifact.without_skill.results]
+    assert artifact.with_skill.admitted == [True] * 4, [r.run.commands() for r in artifact.with_skill.results]
+    assert False in artifact.without_skill.admitted, commands
 
 
 # --- what reaches the runner, the judges and the report ----------------------------------------------

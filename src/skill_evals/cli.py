@@ -24,6 +24,7 @@ from .evals import (
     LabeledAnswer,
     ObeyReport,
     RegradeError,
+    RouteReport,
     TriggerReport,
     case_files_hash,
     case_prompt_hash,
@@ -31,6 +32,7 @@ from .evals import (
     run_compare,
     run_obey,
     run_regrade,
+    run_route,
     run_triggers,
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
@@ -39,19 +41,26 @@ from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tre
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
 from .spec import (
+    CASE_FILE,
+    ROUTING_FILE,
     OutcomeCase,
     Skill,
     SpecError,
     TriggerCase,
+    ValidationIssue,
+    has_routing,
     known_answer_coverage,
     legacy_case_files,
     load_cases,
+    load_routing,
     load_skill,
     load_suite,
     load_triggers,
     read_skill_definition,
+    routing_files,
     strict_yaml_warning,
     validate,
+    validate_routing,
     validate_suite,
 )
 
@@ -189,16 +198,34 @@ def cmd_new(args: argparse.Namespace) -> int:
 
 def _validate_suite(args: argparse.Namespace) -> int:
     config = load_agent_config(Path(args.config))
-    issues = validate_suite(Path(args.skill), config)
+    suite = Path(args.skill)
+    has_cases, routed = (suite / "cases").is_dir(), has_routing(suite)
+    issues = []
+    if not has_cases and not routed:
+        issues.append(ValidationIssue(str(suite), "suite", f"needs cases/<case-name>/{CASE_FILE} or {ROUTING_FILE}"))
+    if has_cases:
+        issues.extend(validate_suite(suite, config))
+    if routed:
+        issues.extend(validate_routing(suite, config))
+    if _print_issues(issues):
+        return EXIT_INVALID
+    if has_cases:
+        cases = load_suite(suite)
+        print(f"{len(cases)} case(s) over {len({case.artifact for case in cases})} artifact(s)")
+    if routed:
+        routes = load_routing(suite)
+        print(f"{len(routes)} routing prompt(s) over {len({(r.kind, r.target) for r in routes})} target(s)")
+    print("ok")
+    return EXIT_OK
+
+
+def _print_issues(issues: list[ValidationIssue]) -> bool:
+    """Print each problem and the count. True when there is any."""
     for issue in issues:
         print(issue)
     if issues:
         print(f"{len(issues)} problem(s)", file=sys.stderr)
-        return EXIT_INVALID
-    cases = load_suite(Path(args.skill))
-    print(f"{len(cases)} case(s) over {len({case.artifact for case in cases})} artifact(s)")
-    print("ok")
-    return EXIT_OK
+    return bool(issues)
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -463,6 +490,40 @@ def cmd_obey(args: argparse.Namespace) -> int:
     )
     print(f"report: {_write_report(Path(args.out), 'obey', data)}")
     return obey_exit_code(report)
+
+
+def print_route(report: RouteReport) -> None:
+    for r in report.results:
+        reasons = ", ".join(f"{reason} {count}" for reason, count in r.error_reasons.most_common())
+        err = f", {r.errors} error(s) ({reasons})" if r.errors else ""
+        expected = "yes" if r.case.expected else "no"
+        print(f"  [{r.case.kind} {r.case.target}] [{expected}] {r.hits}/{r.runs}{err}  {r.case.prompt[:70]}")
+    for kind, target, precision, recall in report.targets():
+        print(f"  {kind} {target}  precision {_pct(precision)}  recall {_pct(recall)}")
+    print(
+        f"precision {_pct(report.precision)}  recall {_pct(report.recall)}  "
+        f"errors {report.errors}  cost ${report.cost_usd:.4f}"
+    )
+
+
+def cmd_route(args: argparse.Namespace) -> int:
+    config = load_agent_config(Path(args.config))
+    suite = Path(args.suite)
+    if _print_issues(validate_routing(suite, config)):
+        return EXIT_INVALID
+    run_config = _config(args)
+    run_config.record_instructions = True
+    runner = ClaudeRunner(run_config)
+    workers = args.jobs  # pragma: no mutate (parallelism does not change the results)
+    report = run_route(config, load_routing(suite), runner, args.n, workers, routing_files(suite))
+    print_route(report)
+    data = report.to_dict()
+    data["meta"] = build_config_meta(
+        "route", config.sha256(), suite, report.records, cli_version(args.claude_bin), args.n, None
+    )
+    data["meta"].update(allow_tools=sorted(args.allow_tools), sandbox=run_config.sandbox)
+    print(f"report: {_write_report(Path(args.out), 'route', data)}")
+    return EXIT_OK
 
 
 def _case_test_set(cases: list[OutcomeCase]) -> str | None:
@@ -843,6 +904,16 @@ def build_parser() -> argparse.ArgumentParser:
     tool_options(p)
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_obey)
+
+    p = sub.add_parser("route", help="measure which subagent is called and which rule is loaded")
+    p.add_argument("suite", help="directory with routing.yaml, and files/ for a project the prompts work on")
+    p.add_argument(
+        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
+    )
+    p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+    claude_options(p)
+    tool_options(p)
+    p.set_defaults(func=cmd_route)
 
     p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
     p.add_argument("report", help="compare.json written by compare or regrade")
