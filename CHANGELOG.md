@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- The project is now `agent-config-evals`: the repository, the package, the import name `agent_config_evals` and the command. The name `skill-evals` on PyPI belongs to another project, and the tool now measures memory files, rules and subagents as well as skills. The entries below this release keep the old name. The environment variable for live tests is `AGENT_CONFIG_EVALS_LIVE`, and the report meta key `skill_evals_version` is now `agent_config_evals_version`. (#70)
 - `--allow-tools` with Bash, Write, Edit or NotebookEdit now confines the run: Bash goes into the Claude Code sandbox, with no network and no writes outside the run's directory, and the file tools refuse to write outside it. The run asks Claude Code to refuse to start where the sandbox is unavailable. `--no-sandbox` restores the old behaviour, for a skill whose commands need the network. (#62)
 - `lint` with no directory and no `--config` now prints `error: give skill directories or --config, one of the two` in place of the argument parser's usage message. The exit code is still 2. (#67)
 
@@ -147,15 +148,15 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.8.1...HEAD
-[0.8.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...v0.7.0
-[0.6.2]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...v0.6.2
-[0.6.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...v0.6.1
-[0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/paulohenriquevn/skill-evals/releases/tag/v0.1.0
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/paulohenriquevn/agent-config-evals/releases/tag/v0.1.0

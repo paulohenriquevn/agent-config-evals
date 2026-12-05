@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 
-from skill_evals.agent_config import AgentConfig, load_agent_config
-from skill_evals.cli import main
-from skill_evals.evals import run_route
-from skill_evals.runner import ClaudeRunner, RunConfig, build_command, read_instructions_log
-from skill_evals.spec import RouteCase, load_routing, validate_routing
-from skill_evals.stream import RunRecord, parse_stream
+from agent_config_evals.agent_config import AgentConfig, load_agent_config
+from agent_config_evals.cli import main
+from agent_config_evals.evals import run_route
+from agent_config_evals.runner import ClaudeRunner, RunConfig, build_command, read_instructions_log
+from agent_config_evals.spec import RouteCase, load_routing, validate_routing
+from agent_config_evals.stream import RunRecord, parse_stream
 
 FAKE = str(Path(__file__).parent / "fake_claude.py")
 AGENT = "---\nname: zebra-reporter\ndescription: Use for questions about the zebra-77 status code.\n---\nAnswer.\n"
@@ -463,7 +463,7 @@ def test_validate_routing_refuses_files_that_carry_configuration(tmp_path: Path,
 
 @pytest.mark.live
 @pytest.mark.skipif(
-    os.environ.get("SKILL_EVALS_LIVE") != "1", reason="set SKILL_EVALS_LIVE=1 to run against Claude Code"
+    os.environ.get("AGENT_CONFIG_EVALS_LIVE") != "1", reason="set AGENT_CONFIG_EVALS_LIVE=1 to run against Claude Code"
 )
 def test_live_a_scoped_rule_loads_only_when_a_matching_file_is_read() -> None:
     example = Path(__file__).parent.parent / "examples" / "zebra-routing"
@@ -533,8 +533,8 @@ def test_the_same_error_twice_is_counted_twice(config: AgentConfig) -> None:
 
 
 def test_route_cuts_a_long_prompt_and_lists_each_error_reason(capsys: pytest.CaptureFixture[str]) -> None:
-    from skill_evals.cli import print_route
-    from skill_evals.evals import RouteReport, RouteResult
+    from agent_config_evals.cli import print_route
+    from agent_config_evals.evals import RouteReport, RouteResult
 
     result = RouteResult(RouteCase("p" * 80, "agent", "x", True), errors=3)
     result.error_reasons.update({"timeout": 2, "error": 1})

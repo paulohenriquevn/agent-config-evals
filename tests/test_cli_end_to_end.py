@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
-from skill_evals import __version__
-from skill_evals.cli import build_parser, main
-from skill_evals.receipt import tree_hash
-from skill_evals.scaffold import new_skill
+from agent_config_evals import __version__
+from agent_config_evals.cli import build_parser, main
+from agent_config_evals.receipt import tree_hash
+from agent_config_evals.scaffold import new_skill
 
 FAKE = str(Path(__file__).parent / "fake_claude.py")
 DISALLOWED = ["--disallowed-tools", "Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"]
@@ -209,7 +209,7 @@ def test_regrade_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> N
     ]
     meta = data["meta"]
     assert (meta["command"], meta["judge_model"], meta["judge_cli"]) == ("compare", "opus", "9.9.9 (Fake Claude)")
-    assert meta["skill_evals_version"] == __version__
+    assert meta["agent_config_evals_version"] == __version__
     assert meta["created_at"].endswith("+00:00")
     assert meta["regrade_of"]["report"] == str(source.resolve())
     assert meta["regrade_of"]["agent_cost_usd"] == pytest.approx(0.04)
@@ -336,7 +336,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
         0,
         [
             f"created {work / 'third'}",
-            "next: replace the TODOs in SKILL.md and evals/, then run `skill-evals validate` on it",
+            "next: replace the TODOs in SKILL.md and evals/, then run `agent-config-evals validate` on it",
         ],
     )
 
@@ -506,8 +506,8 @@ def test_a_case_yaml_is_not_read_and_validate_names_the_new_file(
         "known answers: 0 of 1 case(s) have known_good; 0 known_bad answer(s) checked offline",
     )
     expected = (
-        f"warning: {legacy / 'case.yaml'}: skill-evals reads outcome.yaml since 0.8.0 and skips this case; "
-        "rename it if it is a skill-evals case"
+        f"warning: {legacy / 'case.yaml'}: agent-config-evals reads outcome.yaml since 0.8.0 and skips this case; "
+        "rename it if it is a agent-config-evals case"
     )
     assert stderr.splitlines() == [expected]
 
@@ -521,14 +521,16 @@ def test_a_skill_whose_only_cases_are_case_yaml_fails_validate_with_the_hint(
     code, stdout, stderr = run(capsys, "validate", str(work / "demo"))
     assert code == 1
     assert stdout.splitlines() == [f"{case_dir.parent}: cases: needs at least one <case-name>/outcome.yaml"]
-    assert stderr.splitlines()[0].startswith(f"warning: {case_dir / 'case.yaml'}: skill-evals reads outcome.yaml")
+    assert stderr.splitlines()[0].startswith(
+        f"warning: {case_dir / 'case.yaml'}: agent-config-evals reads outcome.yaml"
+    )
 
 
 def test_a_claude_plugin_eval_case_next_to_an_outcome_is_left_alone(
     work: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     case_dir = work / "demo" / "evals" / "cases" / "example"
-    (case_dir / "case.yaml").write_text("not: a skill-evals case\n")
+    (case_dir / "case.yaml").write_text("not: a agent-config-evals case\n")
 
     code, _, stderr = run(capsys, "validate", str(work / "demo"))
     assert (code, stderr) == (0, "")

@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from skill_evals.cli import main
-from skill_evals.optimize import ProposerError, run_optimize, with_description
-from skill_evals.spec import Skill, TriggerCase, load_skill, read_frontmatter
-from skill_evals.stream import RunRecord
+from agent_config_evals.cli import main
+from agent_config_evals.optimize import ProposerError, run_optimize, with_description
+from agent_config_evals.spec import Skill, TriggerCase, load_skill, read_frontmatter
+from agent_config_evals.stream import RunRecord
 
 CANARY = "canary-7f3a: what is the zebra-99 code?"
 
@@ -216,7 +216,7 @@ def test_cli_writes_the_winner_and_leaves_the_skill_alone(skill_dir: Path, tmp_p
 
 def test_optimize_counts_earlier_looks_at_the_trigger_test_set(tmp_path: Path) -> None:
     # A triggers --split test report and an optimize final check look at the same prompts.
-    from skill_evals.cli import TRIGGER_TEST_REPORTS, _record_test_exposure, _trigger_test_set
+    from agent_config_evals.cli import TRIGGER_TEST_REPORTS, _record_test_exposure, _trigger_test_set
 
     test_set = _trigger_test_set(TEST)
     for name in TRIGGER_TEST_REPORTS:

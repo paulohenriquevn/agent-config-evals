@@ -254,7 +254,7 @@ def _parse(reply_text: str) -> tuple[str, str]:
 def _measure(
     skill: Skill, description: str, cases: Sequence[TriggerCase], runner: Runner, n: int, workers: int
 ) -> TriggerReport:
-    with tempfile.TemporaryDirectory(prefix="skill-evals-optimize-") as tmp:  # pragma: no mutate
+    with tempfile.TemporaryDirectory(prefix="agent-config-evals-optimize-") as tmp:  # pragma: no mutate
         path = with_description(skill.path, description, Path(tmp) / skill.name)
         measured = Skill(skill.name, description, path)
         return run_triggers(

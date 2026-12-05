@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.receipt import DiffError, build_meta, diff_reports, dir_hash, tree_hash
+from agent_config_evals.receipt import DiffError, build_meta, diff_reports, dir_hash, tree_hash
 
 
 def test_trigger_diff_lines() -> None:
@@ -118,15 +118,15 @@ def test_meta_timestamp_is_utc(tree: Path) -> None:
 
 
 def test_meta_records_the_whole_setup(tree: Path) -> None:
-    from skill_evals import __version__
-    from skill_evals.stream import RunRecord
+    from agent_config_evals import __version__
+    from agent_config_evals.stream import RunRecord
 
     records = [RunRecord(model="m2"), RunRecord(model=""), RunRecord(model="m1"), RunRecord(model="m2")]
     meta = build_meta("compare", tree, records, "2.1.325 (Claude Code)", n=4, seed=7, neighbours=["z", "a"])
     created_at = meta.pop("created_at")
     assert meta == {
         "command": "compare",
-        "skill_evals_version": __version__,
+        "agent_config_evals_version": __version__,
         "claude_cli": "2.1.325 (Claude Code)",
         "models": ["m1", "m2"],
         "skill_sha256": tree_hash(tree, include_evals=False),

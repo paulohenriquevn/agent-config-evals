@@ -285,7 +285,7 @@ def _cross_split_duplicates(file: str, prompts: list[tuple[str, str]]) -> list[V
 
 
 CASE_FILE = "outcome.yaml"
-# The name skill-evals read before 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case,
+# The name agent-config-evals read before 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case,
 # so a case.yaml here may belong to that suite and is never read.
 LEGACY_CASE_FILE = "case.yaml"
 

@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.checks import JudgeError, parse_pair_verdict
-from skill_evals.cli import main
-from skill_evals.evals import LabeledAnswer, run_calibration, run_compare, run_jobs, run_triggers
-from skill_evals.receipt import DiffError, build_meta, diff_reports, tree_hash
-from skill_evals.runner import prepare_workspace
-from skill_evals.spec import Check, OutcomeCase, Skill, TriggerCase, load_triggers, validate
-from skill_evals.stream import RunRecord, parse_stream
+from agent_config_evals.checks import JudgeError, parse_pair_verdict
+from agent_config_evals.cli import main
+from agent_config_evals.evals import LabeledAnswer, run_calibration, run_compare, run_jobs, run_triggers
+from agent_config_evals.receipt import DiffError, build_meta, diff_reports, tree_hash
+from agent_config_evals.runner import prepare_workspace
+from agent_config_evals.spec import Check, OutcomeCase, Skill, TriggerCase, load_triggers, validate
+from agent_config_evals.stream import RunRecord, parse_stream
 
 from .conftest import FakeRunner
 
@@ -314,7 +314,7 @@ def test_calibrate_rejects_bad_labels(tmp_path: Path, capsys: pytest.CaptureFixt
 
 
 def test_judge_runs_without_tools() -> None:
-    from skill_evals.runner import RunConfig, build_command
+    from agent_config_evals.runner import RunConfig, build_command
 
     cmd = build_command("grade this", RunConfig(no_tools=True))
     assert cmd[cmd.index("--tools") + 1] == ""
@@ -322,7 +322,7 @@ def test_judge_runs_without_tools() -> None:
 
 
 def test_reference_reaches_both_judges(skill: Skill) -> None:
-    from skill_evals.checks import ClaudeJudge, ClaudePairJudge
+    from agent_config_evals.checks import ClaudeJudge, ClaudePairJudge
 
     prompts: list[str] = []
 
@@ -361,7 +361,7 @@ def test_diff_shows_pairwise_win_rate() -> None:
 
 
 def test_case_files_are_loaded_and_copied(tmp_path: Path, skill_dir: Path, skill: Skill) -> None:
-    from skill_evals.spec import load_cases
+    from agent_config_evals.spec import load_cases
 
     files = skill_dir / "evals" / "cases" / "example" / "files"
     (files / "src").mkdir(parents=True)

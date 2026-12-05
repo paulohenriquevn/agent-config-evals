@@ -240,8 +240,10 @@ class ClaudeRunner:
 
     def _run(self, prompt: str, prepare: Callable[[Path], None], capture: tuple[str, ...]) -> RunRecord:
         with (
-            tempfile.TemporaryDirectory(prefix="skill-evals-") as tmp,  # pragma: no mutate (name only)
-            tempfile.TemporaryDirectory(prefix="skill-evals-hooks-") as hooks_tmp,  # pragma: no mutate (name only)
+            tempfile.TemporaryDirectory(prefix="agent-config-evals-") as tmp,  # pragma: no mutate (name only)
+            tempfile.TemporaryDirectory(
+                prefix="agent-config-evals-hooks-"
+            ) as hooks_tmp,  # pragma: no mutate (name only)
         ):
             workdir = Path(tmp).resolve()
             prepare(workdir)

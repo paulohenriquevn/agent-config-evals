@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.lint import DESCRIPTION_MAX_CHARS, LintIssue, budget_summary, find_skills, lint, similarity
-from skill_evals.spec import Skill, SpecError, read_frontmatter_lenient, read_skill_definition
+from agent_config_evals.lint import DESCRIPTION_MAX_CHARS, LintIssue, budget_summary, find_skills, lint, similarity
+from agent_config_evals.spec import Skill, SpecError, read_frontmatter_lenient, read_skill_definition
 
 from .test_lint import write_skill
 

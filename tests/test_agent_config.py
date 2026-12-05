@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.agent_config import AgentConfig, load_agent_config
-from skill_evals.spec import SpecError
+from agent_config_evals.agent_config import AgentConfig, load_agent_config
+from agent_config_evals.spec import SpecError
 
 
 def write(root: Path, files: dict[str, str]) -> Path:

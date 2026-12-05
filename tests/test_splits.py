@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from skill_evals.cli import main
-from skill_evals.spec import load_cases, load_triggers, validate
+from agent_config_evals.cli import main
+from agent_config_evals.spec import load_cases, load_triggers, validate
 
 TRIGGERS = [
     {"prompt": "What is the zebra-77 code?", "should_trigger": True},

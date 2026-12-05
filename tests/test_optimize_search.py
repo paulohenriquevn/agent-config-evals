@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.evals import TriggerReport, TriggerResult
-from skill_evals.optimize import (
+from agent_config_evals.evals import TriggerReport, TriggerResult
+from agent_config_evals.optimize import (
     ClaudeProposer,
     OptimizeResult,
     ProposerError,
@@ -17,8 +17,8 @@ from skill_evals.optimize import (
     run_optimize,
     with_description,
 )
-from skill_evals.spec import Skill, TriggerCase, read_frontmatter
-from skill_evals.stream import RunRecord
+from agent_config_evals.spec import Skill, TriggerCase, read_frontmatter
+from agent_config_evals.stream import RunRecord
 
 from .test_optimize import DEV, GOOD, TEST, WEAK, KeywordRunner, ScriptedProposer, reply
 
@@ -48,7 +48,7 @@ def _search(skill: Skill, proposer: ScriptedProposer, runner: object, **options:
 def weak_skill(skill_dir: Path) -> Skill:
     md = skill_dir / "SKILL.md"
     md.write_text(md.read_text().replace("Use when the user asks for a demo.", WEAK))
-    from skill_evals.spec import load_skill
+    from agent_config_evals.spec import load_skill
 
     return load_skill(skill_dir)
 
@@ -102,7 +102,7 @@ def test_proposer_prompt_lists_misses_and_counts_errors_as_runs(weak_skill: Skil
 
 
 def test_failures_name_every_wrong_or_errored_prompt() -> None:
-    from skill_evals.optimize import _failures
+    from agent_config_evals.optimize import _failures
 
     results = [
         TriggerResult("positive", True, None, fired=1, runs=2, errors=1),
@@ -329,7 +329,7 @@ def test_report_values(weak_skill: Skill, monkeypatch: pytest.MonkeyPatch) -> No
         seeds.append(kwargs.get("seed", "not passed"))
         return 0.0, 0.0, 0.0
 
-    monkeypatch.setattr("skill_evals.optimize.paired_bootstrap_diff_ci", bootstrap)
+    monkeypatch.setattr("agent_config_evals.optimize.paired_bootstrap_diff_ci", bootstrap)
     result.interval()
     assert seeds == [9]
 

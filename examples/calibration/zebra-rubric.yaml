@@ -1,4 +1,4 @@
-# Human grades for the zebra-probe rubric, used by `skill-evals calibrate`.
+# Human grades for the zebra-probe rubric, used by `agent-config-evals calibrate`.
 - rubric: "The answer gives the code ZEBRA-OK-4419 and says the service is healthy."
   answer: "zebra-77 is ZEBRA-OK-4419: the example service is healthy."
   human: pass

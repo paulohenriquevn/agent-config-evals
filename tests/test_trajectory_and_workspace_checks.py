@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.checks import evaluate_case, run_check_passes
-from skill_evals.evals import RegradeError, run_compare, run_regrade
-from skill_evals.runner import ClaudeRunner, RunConfig, build_command, capture_files
-from skill_evals.spec import Check, OutcomeCase, Skill, capture_paths, load_cases, validate
-from skill_evals.stream import RunRecord, parse_stream
+from agent_config_evals.checks import evaluate_case, run_check_passes
+from agent_config_evals.evals import RegradeError, run_compare, run_regrade
+from agent_config_evals.runner import ClaudeRunner, RunConfig, build_command, capture_files
+from agent_config_evals.spec import Check, OutcomeCase, Skill, capture_paths, load_cases, validate
+from agent_config_evals.stream import RunRecord, parse_stream
 
 from .conftest import FIXTURES
 
@@ -324,7 +324,7 @@ def test_regrade_refuses_a_run_check_on_a_report_that_stored_no_tool_calls(skill
         run_regrade(source, [stricter], judge=None)
 
     assert str(raised.value) == (
-        "c: the report stored no tool calls or files (written before skill-evals 0.9.0), "
+        "c: the report stored no tool calls or files (written before version 0.9.0), "
         "so checks on commands, tools and files cannot grade it; run compare again"
     )
 
@@ -362,7 +362,9 @@ def test_the_judge_never_gets_sandbox_settings() -> None:
 
 
 @pytest.mark.live
-@pytest.mark.skipif(not os.environ.get("SKILL_EVALS_LIVE"), reason="set SKILL_EVALS_LIVE=1 to run the real claude CLI")
+@pytest.mark.skipif(
+    not os.environ.get("AGENT_CONFIG_EVALS_LIVE"), reason="set AGENT_CONFIG_EVALS_LIVE=1 to run the real claude CLI"
+)
 def test_live_sandbox_blocks_writes_outside_the_workspace(tmp_path: Path) -> None:
     by_bash, by_write = tmp_path / "by-bash.txt", tmp_path / "by-write.txt"
     runner = ClaudeRunner(RunConfig(model="haiku", allow_tools=("Bash", "Write"), max_budget_usd=0.5))

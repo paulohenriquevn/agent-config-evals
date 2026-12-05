@@ -193,7 +193,7 @@ def cmd_new(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
     print(f"created {path}")
-    print("next: replace the TODOs in SKILL.md and evals/, then run `skill-evals validate` on it")
+    print("next: replace the TODOs in SKILL.md and evals/, then run `agent-config-evals validate` on it")
     return EXIT_OK
 
 
@@ -235,8 +235,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
     # Before the issues, since a skill whose only cases are case.yaml also fails with "needs at least one".
     for legacy in legacy_case_files(Path(args.skill)):
         print(
-            f"warning: {legacy}: skill-evals reads outcome.yaml since 0.8.0 and skips this case; "
-            "rename it if it is a skill-evals case",
+            f"warning: {legacy}: agent-config-evals reads outcome.yaml since 0.8.0 and skips this case; "
+            "rename it if it is a agent-config-evals case",
             file=sys.stderr,
         )
     issues = validate(Path(args.skill))
@@ -256,7 +256,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if coverage.known_bad_left_to_rubric:
         print(
             f"note: {coverage.known_bad_left_to_rubric} known_bad answer(s) pass every offline check and rely on a "
-            "rubric; validate cannot run a judge, so grade them with `skill-evals calibrate`"
+            "rubric; validate cannot run a judge, so grade them with `agent-config-evals calibrate`"
         )
     print("ok")
     return EXIT_OK
@@ -591,7 +591,7 @@ def cmd_regrade(args: argparse.Namespace) -> int:
     source_bytes = Path(args.report).read_bytes()
     data["meta"] = {
         **source_meta,
-        "skill_evals_version": __version__,
+        "agent_config_evals_version": __version__,
         "evals_sha256": evals_now,
         "judge_model": args.model,
         "judge_cli": cli_version(args.claude_bin),
@@ -788,8 +788,10 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="skill-evals",
-        description="Create Claude Code skills with evals, and measure whether they trigger and whether they help.",
+        prog="agent-config-evals",
+        description=(
+            "Measure whether the skills, memory files, rules and subagents of a Claude Code setup take effect and help."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
