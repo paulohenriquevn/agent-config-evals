@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Agent configuration evals</title>
+<style>
+STYLE
+</style>
+</head>
+<body>
+<main id="top">
+<header class="top"><b>agent-config-evals</b><span class="dimmed">report</span><nav><a href="#items">items</a><a href="#reports">reports</a><a href="#method">how to read this</a></nav><button class="plain" id="theme" type="button" hidden>theme: auto</button></header>
+<h1><span class="st failed">FAIL</span><span>4 of 9 checks did not pass and 1 item is under 60.</span></h1>
+<table class="kv">
+<tr><th scope="row">checks</th><td><b>9</b> <span class="st passed">3 passed</span><span class="st failed">2 failed</span><span class="st error">2 error</span><span class="st skipped">2 skipped</span><span class="seg" role="img" aria-label="3 passed, 2 failed, 2 error, 2 skipped"><span class="part passed" style="flex-grow:3" title="3 passed (33%)"></span><span class="part failed" style="flex-grow:2" title="2 failed (22%)"></span><span class="part error" style="flex-grow:2" title="2 error (22%)"></span><span class="part skipped" style="flex-grow:2" title="2 skipped (22%)"></span></span></td></tr>
+<tr><th scope="row">score</th><td><span><b>71</b><span class="of">/100</span><span class="track wide" title="average score 71 of 100"><span class="fill" style="width:71.5%"></span><span class="tick" style="left:60.0%"></span></span></span> <span class="dimmed">mean of 2 measured items, line at 60</span></td></tr>
+<tr><th scope="row">items</th><td><b>2</b><span class="of">/4</span> measured<span class="track wide" title="2 of 4 items measured"><span class="fill" style="width:50.0%"></span></span></td></tr>
+<tr><th scope="row">actions</th><td><span class="act improve">2 improve</span><span class="act measure">1 measure</span><span class="act keep">1 keep</span></td></tr>
+<tr><th scope="row">reports</th><td><b>7</b> <span class="dimmed">5 compare, 1 route, 1 triggers</span></td></tr>
+<tr><th scope="row">claude code</th><td>2.1.325 (Claude Code)</td></tr>
+<tr><th scope="row">models</th><td>haiku, opus</td></tr>
+<tr><th scope="row">measured</th><td>2026-12-05 10:00 to 2026-12-06 09:30</td></tr>
+<tr><th scope="row">cost</th><td>$6.2800</td></tr>
+</table>
+<section id="items">
+<h2>items <span>one row per memory file, rule, subagent and skill</span></h2>
+<div class="tools" id="item-tools" hidden><input id="item-query" type="search" placeholder="filter by name, kind or action  ( / )" aria-label="Filter items"><button class="plain" type="button" data-filter="all" aria-pressed="true">all 4</button><button class="plain" type="button" data-filter="measured" aria-pressed="false">measured 2</button><button class="plain" type="button" data-filter="below" aria-pressed="false">under the line 1</button><button class="plain" type="button" data-filter="unmeasured" aria-pressed="false">not measured 2</button></div>
+<p class="notice">warning: mixed &lt;configs&gt;</p>
+<div class="scroll"><table class="grid">
+<thead><tr><th scope="col" data-key="index"><button type="button">kind</button></th><th scope="col" data-key="name"><button type="button">item</button></th><th scope="col" data-key="score" class="num" title="The plain mean of the dimensions the item has"><button type="button">score</button></th><th scope="col" data-key="followed" class="num" title="How often the checks pass with the item installed"><button type="button">followed</button></th><th scope="col" data-key="effect" class="num" title="How much of that is lost when the item is removed"><button type="button">effect</button></th><th scope="col" data-key="reached" class="num" title="F1 of the prompts that should and should not reach it"><button type="button">reached</button></th><th scope="col" data-key="lint" class="num" title="100 clean, 50 with a warning, 0 with an error"><button type="button">lint</button></th><th scope="col" data-key="context" class="num" title="Characters it puts in the context of every session"><button type="button">context</button></th><th scope="col" data-key="action" title="What the numbers of the row say to do with the item"><button type="button">action</button></th><th scope="col">why</th></tr></thead>
+<tbody id="item-list">
+<tr class="measured" data-index="0" data-state="measured" data-name="claude.md" data-search="memory claude.md keep" data-score="93.3" data-followed="100.0" data-effect="80.0" data-reached="" data-lint="100.0" data-context="" data-action="4"><td class="kind">memory</td><td class="name">CLAUDE.md</td><td class="num score"><b>93</b><span class="track" title="score 93 of 100"><span class="fill" style="width:93.3%"></span><span class="tick" style="left:60.0%"></span></span></td><td class="num">100<span class="track" title="followed 100 of 100"><span class="fill" style="width:100.0%"></span></span></td><td class="num">80<span class="track" title="effect 80 of 100"><span class="fill" style="width:80.0%"></span></span></td><td class="num none">-</td><td class="num">100<span class="track" title="lint 100 of 100"><span class="fill" style="width:100.0%"></span></span></td><td class="num none">-</td><td><span class="act keep">keep</span></td><td class="why">measured, and nothing against it</td></tr>
+<tr class="unmeasured" data-index="1" data-state="unmeasured" data-name=".claude/rules/&lt;git&gt;.md" data-search="rule .claude/rules/&lt;git&gt;.md improve" data-score="" data-followed="" data-effect="" data-reached="" data-lint="0.0" data-context="" data-action="1"><td class="kind">rule</td><td class="name">.claude/rules/&lt;git&gt;.md</td><td class="num score none">-</td><td class="num none">-</td><td class="num none">-</td><td class="num none">-</td><td class="num">0<span class="track" title="lint 0 of 100"><span class="fill" style="width:0.0%"></span></span></td><td class="num none">-</td><td><span class="act improve">improve</span></td><td class="why">lint: error rule-frontmatter, warning rule-paths-unmatched</td></tr>
+<tr class="below" data-index="2" data-state="below" data-name="helper" data-search="agent helper improve" data-score="49.6" data-followed="" data-effect="" data-reached="49.6" data-lint="" data-context="" data-action="1"><td class="kind">agent</td><td class="name">helper</td><td class="num score"><b>50</b><span class="track" title="score 50 of 100"><span class="fill" style="width:49.6%"></span><span class="tick" style="left:60.0%"></span></span><span class="flag">under 60</span></td><td class="num none">-</td><td class="num none">-</td><td class="num">50<span class="track" title="reached 50 of 100"><span class="fill" style="width:49.6%"></span></span></td><td class="num none">-</td><td class="num none">-</td><td><span class="act improve">improve</span></td><td class="why">score 50 is under 60</td></tr>
+<tr class="unmeasured" data-index="3" data-state="unmeasured" data-name="demo" data-search="skill demo measure" data-score="" data-followed="" data-effect="" data-reached="" data-lint="" data-context="" data-action="3"><td class="kind">skill</td><td class="name">demo</td><td class="num score none">-</td><td class="num none">-</td><td class="num none">-</td><td class="num none">-</td><td class="num none">-</td><td class="num none">-</td><td><span class="act measure">measure</span></td><td class="why">no eval covers it</td></tr>
+</tbody>
+</table></div>
+<p class="empty" id="item-empty" hidden>no item matches</p>
+</section>
+<section id="reports">
+<h2>reports <span>every check of every stored report</span></h2>
+<details class="report" open>
+<summary><span class="cmd">route</span><span class="subject">cfg</span><span class="counts"><span class="st passed">1 passed</span><span class="st failed">1 failed</span><span class="st error">1 error</span></span></summary>
+<p class="meta">runs/a/route.json · 2026-12-05 10:00 · 2.1.325 (Claude Code) · haiku · 3 runs each</p>
+<ul class="numbers"><li>precision <b>100%</b></li><li>recall <b>50%</b></li><li>errors <b>0</b></li><li>cost usd <b>0.0300</b></li></ul>
+<ol class="checks">
+<li class="check passed"><div><span class="st passed">PASS</span></div><div><p class="tags"><span class="tag">agent helper</span><span class="tag">should reach</span></p><p class="text">ask the helper</p><p class="msg">reached in 3 of 3 runs (100%), expected to reach</p></div><div class="viz"><div class="dots" role="img" aria-label="3 of 3 runs did what was expected" title="3 of 3 runs did what was expected"><span class="dot hit"></span><span class="dot hit"></span><span class="dot hit"></span></div><p class="rate"><b>100%</b>as expected, needs 60%</p></div></li>
+<li class="check failed"><div><span class="st failed">FAIL</span></div><div><p class="tags"><span class="tag">agent helper</span><span class="tag">should stay away</span></p><p class="text">write a poem</p><p class="msg">reached in 2 of 3 runs (67%), expected to stay away, needs 60%</p></div><div class="viz"><div class="dots" role="img" aria-label="1 of 3 runs did what was expected" title="1 of 3 runs did what was expected"><span class="dot hit"></span><span class="dot"></span><span class="dot"></span></div><p class="rate"><b>33%</b>as expected, needs 60%</p></div></li>
+<li class="check error"><div><span class="st error">ERROR</span></div><div><p class="tags"><span class="tag">agent helper</span><span class="tag">should reach</span></p><p class="text">broken run</p><p class="msg">no run could be graded: 2 error(s) (timeout 2)</p></div><div class="viz"></div></li>
+</ol>
+</details>
+<details class="report">
+<summary><span class="cmd">compare</span><span class="subject">demo</span><span class="counts"><span class="st passed">1 passed</span></span></summary>
+<p class="meta">runs/b/compare.json · 2026-12-06 09:30 · haiku, opus</p>
+<ul class="numbers"><li>verdict <b>helps</b></li><li>cost usd <b>1.2500</b></li></ul>
+<ol class="checks">
+<li class="check passed"><div><span class="st passed">PASS</span></div><div><p class="text">demo</p><p class="msg">helps: with 100%, without 25%, difference +75% [-50%, +100%]</p></div><div class="viz"><div class="pair"><span>With</span><span class="track" title="with it: 100% of runs passed"><span class="fill" style="width:100.0%"></span></span><b>100%</b></div><div class="pair"><span>Without</span><span class="track idle" title="without it: 25% of runs passed"><span class="fill" style="width:25.0%"></span></span><b>25%</b></div><p class="delta"><b>+75%</b>95% interval -50% to +100%</p></div></li>
+</ol>
+</details>
+<details class="report" open>
+<summary><span class="cmd">compare</span><span class="subject">demo</span><span class="counts"><span class="st failed">1 failed</span></span></summary>
+<p class="meta">runs/b/compare.json · 2026-12-06 09:30 · haiku, opus</p>
+<ul class="numbers"><li>verdict <b>hurts</b></li><li>cost usd <b>1.2500</b></li></ul>
+<ol class="checks">
+<li class="check failed"><div><span class="st failed">FAIL</span></div><div><p class="text">demo</p><p class="msg">hurts: with 25%, without 50%, difference -25% [-50%, +100%]</p></div><div class="viz"><div class="pair"><span>With</span><span class="track" title="with it: 25% of runs passed"><span class="fill" style="width:25.0%"></span></span><b>25%</b></div><div class="pair"><span>Without</span><span class="track idle" title="without it: 50% of runs passed"><span class="fill" style="width:50.0%"></span></span><b>50%</b></div><p class="delta"><b>-25%</b>95% interval -50% to +100%</p></div></li>
+</ol>
+</details>
+<details class="report">
+<summary><span class="cmd">compare</span><span class="subject">demo</span><span class="counts"><span class="st skipped">1 skipped</span></span></summary>
+<p class="meta">runs/b/compare.json · 2026-12-06 09:30 · haiku, opus</p>
+<ul class="numbers"><li>verdict <b>not measured</b></li><li>cost usd <b>1.2500</b></li></ul>
+<ol class="checks">
+<li class="check skipped"><div><span class="st skipped">SKIP</span></div><div><p class="text">demo</p><p class="msg">no baseline: with 50%</p></div><div class="viz"><div class="pair"><span>With</span><span class="track" title="with it: 50% of runs passed"><span class="fill" style="width:50.0%"></span></span><b>50%</b></div></div></li>
+</ol>
+</details>
+<details class="report">
+<summary><span class="cmd">compare</span><span class="subject">demo</span><span class="counts"><span class="st skipped">1 skipped</span></span></summary>
+<p class="meta">runs/b/compare.json · 2026-12-06 09:30 · haiku, opus</p>
+<ul class="numbers"><li>verdict <b>not measured</b></li><li>cost usd <b>1.2500</b></li></ul>
+<ol class="checks">
+<li class="check skipped"><div><span class="st skipped">SKIP</span></div><div><p class="text">demo</p><p class="msg">no baseline: with n/a</p></div><div class="viz"></div></li>
+</ol>
+</details>
+<details class="report" open>
+<summary><span class="cmd">compare</span><span class="subject">demo</span><span class="counts"><span class="st error">1 error</span></span></summary>
+<p class="meta">runs/b/compare.json · 2026-12-06 09:30 · haiku, opus</p>
+<ul class="numbers"><li>verdict <b>not measured</b></li><li>cost usd <b>1.2500</b></li></ul>
+<ol class="checks">
+<li class="check error"><div><span class="st error">ERROR</span></div><div><p class="text">demo</p><p class="msg">an arm had no run that could be graded</p></div><div class="viz"></div></li>
+</ol>
+</details>
+<details class="report">
+<summary><span class="cmd">triggers</span><span class="subject">&lt;demo&gt;</span><span class="counts"><span class="st passed">1 passed</span></span></summary>
+<p class="meta">runs/c/triggers.json</p>
+<ul class="numbers"><li>precision <b>100%</b></li><li>recall <b>n/a</b></li></ul>
+<ol class="checks">
+<li class="check passed"><div><span class="st passed">PASS</span></div><div><p class="tags"><span class="tag">should fire</span></p><p class="text">show &lt;b&gt;the&lt;/b&gt; demo &amp; more</p><p class="msg">fired in 20 of 30 runs (67%), expected to fire</p></div><div class="viz"><span class="track" title="20 of 30 runs did what was expected"><span class="fill" style="width:66.7%"></span><span class="tick" style="left:60.0%"></span></span><p class="rate"><b>67%</b>as expected, needs 60%</p></div></li>
+</ol>
+</details>
+</section>
+<section class="method" id="method">
+<h2>how to read this</h2>
+<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least 60% of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. When one <code>obey</code> run judged several files, the difference also has to survive Holm's adjustment across them, so a file can fail with an interval that is above zero. An error means no run could be graded, and a skipped check had no baseline to compare with.</p>
+<p>The score of an item is the plain mean of the dimensions it has, each from 0 to 100. The equal weights are a convention of this tool and nobody measured them, so read the dimensions before the score. A measured item under 60 fails the report.</p>
+<dl><dt>followed</dt><dd>How often the checks pass with the item installed.</dd><dt>effect</dt><dd>How much of that is lost when the item is removed.</dd><dt>reached</dt><dd>F1 of the prompts that should and should not reach it.</dd><dt>lint</dt><dd>100 clean, 50 with a warning, 0 with an error.</dd></dl>
+<p>The action of an item is the first of these rules that applies to it. The context is the number of characters the item puts in every session.</p>
+<dl><dt>remove</dt><dd>The runs without it did better, and the 95% interval of the difference stays under zero.</dd><dt>improve</dt><dd>It has a lint finding, a prompt about it failed its check, or its score is under the line.</dd><dt>retest</dt><dd>No difference was found with it or without it: more runs either show one or it can go.</dd><dt>measure</dt><dd>No eval covers it.</dd><dt>keep</dt><dd>It was measured and none of the rules above applies.</dd></dl>
+</section>
+</main>
+<footer>Generated by agent-config-evals VERSION from stored reports.</footer>
+<script>
+SCRIPT
+</script>
+</body>
+</html>

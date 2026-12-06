@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Agent configuration evals</title>
+<style>
+STYLE
+</style>
+</head>
+<body>
+<main id="top">
+<header class="top"><b>agent-config-evals</b><span class="dimmed">report</span><nav><a href="#items">items</a><a href="#reports">reports</a><a href="#method">how to read this</a></nav><button class="plain" id="theme" type="button" hidden>theme: auto</button></header>
+<h1><span class="st skipped">NO CHECKS</span><span>No check was run yet.</span></h1>
+<table class="kv">
+<tr><th scope="row">checks</th><td><b>0</b> <span class="dimmed">none run</span></td></tr>
+<tr><th scope="row">score</th><td><span><b>93</b><span class="of">/100</span><span class="track wide" title="average score 93 of 100"><span class="fill" style="width:93.3%"></span></span></span> <span class="dimmed">mean of 1 measured item</span></td></tr>
+<tr><th scope="row">items</th><td><b>1</b><span class="of">/1</span> measured<span class="track wide" title="1 of 1 items measured"><span class="fill" style="width:100.0%"></span></span></td></tr>
+<tr><th scope="row">actions</th><td><span class="act keep">1 keep</span></td></tr>
+<tr><th scope="row">reports</th><td><b>1</b> <span class="dimmed">1 route</span></td></tr>
+<tr><th scope="row">claude code</th><td>2.1.325 (Claude Code)</td></tr>
+<tr><th scope="row">models</th><td>haiku</td></tr>
+<tr><th scope="row">measured</th><td>2026-12-05 10:00</td></tr>
+<tr><th scope="row">cost</th><td>$0.0300</td></tr>
+</table>
+<section id="items">
+<h2>items <span>one row per memory file, rule, subagent and skill</span></h2>
+<div class="tools" id="item-tools" hidden><input id="item-query" type="search" placeholder="filter by name, kind or action  ( / )" aria-label="Filter items"><button class="plain" type="button" data-filter="all" aria-pressed="true">all 1</button><button class="plain" type="button" data-filter="measured" aria-pressed="false">measured 1</button><button class="plain" type="button" data-filter="unmeasured" aria-pressed="false">not measured 0</button></div>
+<div class="scroll"><table class="grid">
+<thead><tr><th scope="col" data-key="index"><button type="button">kind</button></th><th scope="col" data-key="name"><button type="button">item</button></th><th scope="col" data-key="score" class="num" title="The plain mean of the dimensions the item has"><button type="button">score</button></th><th scope="col" data-key="followed" class="num" title="How often the checks pass with the item installed"><button type="button">followed</button></th><th scope="col" data-key="effect" class="num" title="How much of that is lost when the item is removed"><button type="button">effect</button></th><th scope="col" data-key="reached" class="num" title="F1 of the prompts that should and should not reach it"><button type="button">reached</button></th><th scope="col" data-key="lint" class="num" title="100 clean, 50 with a warning, 0 with an error"><button type="button">lint</button></th><th scope="col" data-key="context" class="num" title="Characters it puts in the context of every session"><button type="button">context</button></th><th scope="col" data-key="action" title="What the numbers of the row say to do with the item"><button type="button">action</button></th><th scope="col">why</th></tr></thead>
+<tbody id="item-list">
+<tr class="measured" data-index="0" data-state="measured" data-name="claude.md" data-search="memory claude.md keep" data-score="93.3" data-followed="100.0" data-effect="80.0" data-reached="" data-lint="100.0" data-context="" data-action="4"><td class="kind">memory</td><td class="name">CLAUDE.md</td><td class="num score"><b>93</b><span class="track" title="score 93 of 100"><span class="fill" style="width:93.3%"></span></span></td><td class="num">100<span class="track" title="followed 100 of 100"><span class="fill" style="width:100.0%"></span></span></td><td class="num">80<span class="track" title="effect 80 of 100"><span class="fill" style="width:80.0%"></span></span></td><td class="num none">-</td><td class="num">100<span class="track" title="lint 100 of 100"><span class="fill" style="width:100.0%"></span></span></td><td class="num none">-</td><td><span class="act keep">keep</span></td><td class="why">measured, and nothing against it</td></tr>
+</tbody>
+</table></div>
+<p class="empty" id="item-empty" hidden>no item matches</p>
+</section>
+<section id="reports">
+<h2>reports <span>every check of every stored report</span></h2>
+<details class="report">
+<summary><span class="cmd">route</span><span class="subject">cfg</span><span class="counts"></span></summary>
+<p class="meta">runs/z/route.json · 2026-12-05 10:00 · 2.1.325 (Claude Code) · haiku · 3 runs each</p>
+<ul class="numbers"><li>precision <b>100%</b></li><li>recall <b>50%</b></li><li>errors <b>0</b></li><li>cost usd <b>0.0300</b></li></ul>
+<ol class="checks">
+
+</ol>
+</details>
+</section>
+<section class="method" id="method">
+<h2>how to read this</h2>
+<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least 50% of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. When one <code>obey</code> run judged several files, the difference also has to survive Holm's adjustment across them, so a file can fail with an interval that is above zero. An error means no run could be graded, and a skipped check had no baseline to compare with.</p>
+<p>The score of an item is the plain mean of the dimensions it has, each from 0 to 100. The equal weights are a convention of this tool and nobody measured them, so read the dimensions before the score. No line was set for the score, so no item fails on it.</p>
+<dl><dt>followed</dt><dd>How often the checks pass with the item installed.</dd><dt>effect</dt><dd>How much of that is lost when the item is removed.</dd><dt>reached</dt><dd>F1 of the prompts that should and should not reach it.</dd><dt>lint</dt><dd>100 clean, 50 with a warning, 0 with an error.</dd></dl>
+<p>The action of an item is the first of these rules that applies to it. The context is the number of characters the item puts in every session.</p>
+<dl><dt>remove</dt><dd>The runs without it did better, and the 95% interval of the difference stays under zero.</dd><dt>improve</dt><dd>It has a lint finding, a prompt about it failed its check, or its score is under the line.</dd><dt>retest</dt><dd>No difference was found with it or without it: more runs either show one or it can go.</dd><dt>measure</dt><dd>No eval covers it.</dd><dt>keep</dt><dd>It was measured and none of the rules above applies.</dd></dl>
+</section>
+</main>
+<footer>Generated by agent-config-evals VERSION from stored reports.</footer>
+<script>
+SCRIPT
+</script>
+</body>
+</html>

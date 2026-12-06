@@ -9,6 +9,8 @@ import pytest
 from agent_config_evals.agent_config import load_agent_config
 from agent_config_evals.cli import main
 from agent_config_evals.config_lint import always_loaded, glob_matches, lint_config, rule_paths
+from agent_config_evals.lint import LintIssue
+from agent_config_evals.scorecard import build_scorecard
 
 AGENT = "---\nname: {name}\ndescription: {description}\n---\nBody that is not loaded up front.\n"
 SCOPED = '---\npaths:\n  - "src/**/*.py"\n---\nUse type hints.\n'
@@ -344,7 +346,8 @@ def test_only_rule_files_are_checked_as_rules(tmp_path: Path) -> None:
     }
 
     assert [(code, message.split(":")[0]) for _, code, message in issues(tmp_path, files)] == [
-        ("rule-frontmatter", ".claude/rules/z.md")
+        ("rule-frontmatter", ".claude/rules/z.md"),
+        ("skill-frontmatter-yaml", ".claude/skills/demo/SKILL.md"),
     ]
 
 
@@ -389,3 +392,160 @@ def test_lint_config_passes_the_budget_and_the_overlap(tmp_path: Path, capsys: p
     assert main(["lint", "--config", config, "--overlap", "0", "--strict"]) == 1
     assert "agent-overlap" in capsys.readouterr().out
     assert main(["lint", "--config", config, "--strict"]) == 0
+
+
+# --- skills ----------------------------------------------------------------------------------------
+
+SKILL = "---\nname: {name}\ndescription: {description}\n---\nBody that loads when the skill fires.\n"
+
+
+def skill_issues(tmp_path: Path, files: dict[str, str], **options: object) -> list[LintIssue]:
+    return lint_config(load_agent_config(write(tmp_path / "config", files)), **options)  # type: ignore[arg-type]
+
+
+def test_config_lint_reports_a_skill_without_name_or_description(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/a/SKILL.md": "---\ndescription: Reviews code.\n---\n",
+        ".claude/skills/b/SKILL.md": "---\nname: writer\n---\n",
+        ".claude/skills/c/SKILL.md": "Just text.\n",
+        ".claude/skills/d/SKILL.md": '---\nname: "  "\ndescription: 7\n---\n',
+        ".claude/skills/e/SKILL.md": SKILL.format(name="e", description="Drafts release notes."),
+    }
+
+    assert [(i.severity, i.code, i.message, i.files) for i in skill_issues(tmp_path, files)] == [
+        ("error", "skill-frontmatter", ".claude/skills/a/SKILL.md: missing name", (".claude/skills/a/SKILL.md",)),
+        (
+            "error",
+            "skill-frontmatter",
+            ".claude/skills/b/SKILL.md: missing description",
+            (".claude/skills/b/SKILL.md",),
+        ),
+        (
+            "error",
+            "skill-frontmatter",
+            ".claude/skills/c/SKILL.md: missing frontmatter (the file must start with '---')",
+            (".claude/skills/c/SKILL.md",),
+        ),
+        (
+            "error",
+            "skill-frontmatter",
+            ".claude/skills/d/SKILL.md: missing name, description",
+            (".claude/skills/d/SKILL.md",),
+        ),
+    ]
+
+
+def test_config_lint_warns_about_a_skill_only_claude_code_can_read(tmp_path: Path) -> None:
+    files = {".claude/skills/demo/SKILL.md": SKILL.format(name="demo", description="Use when: asked for a demo")}
+
+    (issue,) = skill_issues(tmp_path, files)
+
+    assert (issue.severity, issue.code, issue.files) == (
+        "warning",
+        "skill-frontmatter-yaml",
+        (".claude/skills/demo/SKILL.md",),
+    )
+    assert issue.message.startswith(".claude/skills/demo/SKILL.md: Claude Code reads it, strict YAML parsers do not (")
+    assert issue.message.endswith("); quote the value")
+
+
+def test_config_lint_reports_a_skill_description_over_the_limit(tmp_path: Path) -> None:
+    at_the_limit, over = "a" * 1024, "b" * 1025
+    files = {
+        ".claude/skills/fits/SKILL.md": SKILL.format(name="fits", description=at_the_limit),
+        ".claude/skills/long/SKILL.md": SKILL.format(name="long", description=over),
+    }
+
+    assert [(i.severity, i.code, i.message, i.files) for i in skill_issues(tmp_path, files)] == [
+        ("error", "skill-description-length", "long: 1025 chars, limit 1024", (".claude/skills/long/SKILL.md",))
+    ]
+
+
+def test_config_lint_reports_a_duplicate_skill_name_and_goes_on(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/reviewer/SKILL.md": SKILL.format(
+            name="reviewer", description="Reviews pull requests for bugs."
+        ),
+        ".claude/skills/two/SKILL.md": SKILL.format(name="reviewer", description="Reviews pull requests for bugs."),
+        ".claude/skills/zed/SKILL.md": SKILL.format(name="zed", description="Reviews pull requests for bugs."),
+    }
+
+    found = skill_issues(tmp_path, files)
+
+    # Two directories cannot both carry the name, so the second one is reported for that as well.
+    assert [(i.severity, i.code, i.files) for i in found] == [
+        ("error", "skill-name", (".claude/skills/two/SKILL.md",)),
+        ("error", "duplicate-skill", (".claude/skills/reviewer/SKILL.md", ".claude/skills/two/SKILL.md")),
+        ("warning", "skill-overlap", (".claude/skills/reviewer/SKILL.md", ".claude/skills/zed/SKILL.md")),
+    ]
+    assert found[1].message == "reviewer: defined in .claude/skills/reviewer/SKILL.md and .claude/skills/two/SKILL.md"
+
+
+def test_config_lint_reports_overlapping_skill_descriptions(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/reviewer/SKILL.md": SKILL.format(
+            name="reviewer", description="Reviews pull requests for security bugs."
+        ),
+        ".claude/skills/auditor/SKILL.md": SKILL.format(
+            name="auditor", description="Reviews pull requests for security flaws."
+        ),
+        ".claude/skills/writer/SKILL.md": SKILL.format(name="writer", description="Drafts release notes from commits."),
+        ".claude/agents/four.md": AGENT.format(name="helper", description="Reviews pull requests for security bugs."),
+    }
+
+    found = skill_issues(tmp_path, files)
+
+    assert [(i.severity, i.code) for i in found] == [("warning", "skill-overlap")]
+    assert found[0].message.startswith("auditor ~ reviewer: similarity 0.")
+    assert found[0].message.endswith("; shared: pull, requests, reviews, security")
+    assert found[0].files == (".claude/skills/auditor/SKILL.md", ".claude/skills/reviewer/SKILL.md")
+    assert skill_issues(tmp_path, files, overlap=0.99) == []
+
+
+def test_the_overlap_threshold_of_skills_is_inclusive(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/one/SKILL.md": SKILL.format(name="one", description="Reviews pull requests."),
+        ".claude/skills/two/SKILL.md": SKILL.format(name="two", description="Reviews pull requests."),
+    }
+
+    assert [i.code for i in skill_issues(tmp_path, files, overlap=1.0)] == ["skill-overlap"]
+
+
+def test_a_file_under_a_skill_or_a_skill_file_deeper_down_is_not_a_skill(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/demo/SKILL.md": SKILL.format(name="demo", description="Shows a demo."),
+        ".claude/skills/demo/references/notes.md": "Just text.\n",
+        ".claude/skills/demo/nested/SKILL.md": "Just text.\n",
+    }
+
+    assert skill_issues(tmp_path, files) == []
+
+
+def test_a_skill_finding_reaches_the_scorecard_as_its_lint(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/one/SKILL.md": SKILL.format(name="one", description="Reviews pull requests."),
+        ".claude/skills/two/SKILL.md": SKILL.format(name="two", description="Reviews pull requests."),
+        ".claude/skills/three/SKILL.md": SKILL.format(name="three", description="Drafts release notes from commits."),
+    }
+    config = load_agent_config(write(tmp_path / "config", files))
+
+    items = {item.name: item for item in build_scorecard([], config, lint_config(config))}
+
+    assert {name: item.dimensions["lint"] for name, item in items.items()} == {"one": 50.0, "two": 50.0, "three": 100.0}
+    assert items["one"].issues == ("warning skill-overlap",)
+
+
+def test_config_lint_reports_a_skill_named_differently_from_its_directory(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/pr-audit-dir/SKILL.md": SKILL.format(name="pr-audit", description="Audits a pull request."),
+        ".claude/skills/same/SKILL.md": SKILL.format(name="same", description="Drafts release notes from commits."),
+    }
+
+    assert [(i.severity, i.code, i.message, i.files) for i in skill_issues(tmp_path, files)] == [
+        (
+            "error",
+            "skill-name",
+            ".claude/skills/pr-audit-dir/SKILL.md: name pr-audit must match the directory pr-audit-dir",
+            (".claude/skills/pr-audit-dir/SKILL.md",),
+        )
+    ]

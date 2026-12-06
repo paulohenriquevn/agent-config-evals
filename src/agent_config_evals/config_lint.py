@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from .agent_config import AgentConfig
-from .lint import DEFAULT_OVERLAP, LintIssue, shared_terms, similarity
+from .lint import DEFAULT_OVERLAP, DESCRIPTION_MAX_CHARS, LintIssue, shared_terms, similarity
 from .spec import SpecError, read_frontmatter_lenient
 
-RULES, AGENTS = ".claude/rules/", ".claude/agents/"
+RULES, AGENTS, SKILLS = ".claude/rules/", ".claude/agents/", ".claude/skills/"
 CLAUDE_MEMORY = ("CLAUDE.md", ".claude/CLAUDE.md")
 
 
@@ -132,6 +132,7 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
                         "error",
                         "rule-frontmatter",
                         f"{seen_at}: {yaml_error}; Claude Code did not load a rule like this at all",
+                        (seen_at,),
                     )
                 )
             else:
@@ -140,6 +141,7 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
                         "warning",
                         "rule-frontmatter",
                         f"{seen_at}: {yaml_error}; Claude Code loads it in every session and ignores the frontmatter",
+                        (seen_at,),
                     )
                 )
             continue
@@ -147,7 +149,10 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
         if repo is not None and globs and not any(glob_matches(g, f) for g in globs for f in repo_files):
             issues.append(
                 LintIssue(
-                    "warning", "rule-paths-unmatched", f"{seen_at}: paths {', '.join(globs)} match no file under {repo}"
+                    "warning",
+                    "rule-paths-unmatched",
+                    f"{seen_at}: paths {', '.join(globs)} match no file under {repo}",
+                    (seen_at,),
                 )
             )
     return issues
@@ -155,32 +160,119 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
 
 def _agent_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
     issues = []
-    agents: list[tuple[str, str]] = []
+    agents: list[tuple[str, str, str]] = []
     defined_in: dict[str, str] = {}
     for source, seen_at in config.files:
         if not _is_agent(seen_at):
             continue
         data, _, missing_frontmatter = _frontmatter(source)
         if missing_frontmatter is not None:
-            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: {missing_frontmatter}"))
+            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: {missing_frontmatter}", (seen_at,)))
             continue
         name, description = _text(data.get("name")), _text(data.get("description"))
         missing = [key for key, value in (("name", name), ("description", description)) if not value]
         if missing:
-            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: missing {', '.join(missing)}"))
+            issues.append(
+                LintIssue("error", "agent-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
+            )
             continue
         if name in defined_in:
-            issues.append(LintIssue("error", "duplicate-agent", f"{name}: defined in {defined_in[name]} and {seen_at}"))
+            issues.append(
+                LintIssue(
+                    "error",
+                    "duplicate-agent",
+                    f"{name}: defined in {defined_in[name]} and {seen_at}",
+                    (defined_in[name], seen_at),
+                )
+            )
             continue
         defined_in[name] = seen_at
-        agents.append((name, description))
-    for i, (name, description) in enumerate(agents):
-        for other, other_description in agents[i + 1 :]:
+        agents.append((name, description, seen_at))
+    for i, (name, description, seen_at) in enumerate(agents):
+        for other, other_description, other_seen_at in agents[i + 1 :]:
             score = similarity(description, other_description)
             if score >= overlap:
                 shared = ", ".join(shared_terms(description, other_description))
                 issues.append(
-                    LintIssue("warning", "agent-overlap", f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}")
+                    LintIssue(
+                        "warning",
+                        "agent-overlap",
+                        f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}",
+                        (seen_at, other_seen_at),
+                    )
+                )
+    return issues
+
+
+def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
+    """What `lint <skill dirs>` says about a set of skills, for the skills of a configuration."""
+    issues = []
+    skills: list[tuple[str, str, str]] = []
+    defined_in: dict[str, str] = {}
+    for source, seen_at in config.files:
+        if not seen_at.startswith(SKILLS) or not _is_skill(seen_at):
+            continue
+        data, yaml_error, missing_frontmatter = _frontmatter(source)
+        if missing_frontmatter is not None:
+            issues.append(LintIssue("error", "skill-frontmatter", f"{seen_at}: {missing_frontmatter}", (seen_at,)))
+            continue
+        name, description = _text(data.get("name")), _text(data.get("description"))
+        missing = [key for key, value in (("name", name), ("description", description)) if not value]
+        if missing:
+            issues.append(
+                LintIssue("error", "skill-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
+            )
+            continue
+        directory = seen_at.split("/")[-2]
+        if name != directory:
+            # Reports name a skill by its frontmatter and the configuration by its directory: they have to agree.
+            issues.append(
+                LintIssue(
+                    "error", "skill-name", f"{seen_at}: name {name} must match the directory {directory}", (seen_at,)
+                )
+            )
+        if yaml_error is not None:
+            issues.append(
+                LintIssue(
+                    "warning",
+                    "skill-frontmatter-yaml",
+                    f"{seen_at}: Claude Code reads it, strict YAML parsers do not ({yaml_error}); quote the value",
+                    (seen_at,),
+                )
+            )
+        if len(description) > DESCRIPTION_MAX_CHARS:
+            issues.append(
+                LintIssue(
+                    "error",
+                    "skill-description-length",
+                    f"{name}: {len(description)} chars, limit {DESCRIPTION_MAX_CHARS}",
+                    (seen_at,),
+                )
+            )
+        if name in defined_in:
+            issues.append(
+                LintIssue(
+                    "error",
+                    "duplicate-skill",
+                    f"{name}: defined in {defined_in[name]} and {seen_at}",
+                    (defined_in[name], seen_at),
+                )
+            )
+            continue
+        defined_in[name] = seen_at
+        skills.append((name, description, seen_at))
+    for i, (name, description, seen_at) in enumerate(skills):
+        for other, other_description, other_seen_at in skills[i + 1 :]:
+            score = similarity(description, other_description)
+            if score >= overlap:
+                shared = ", ".join(shared_terms(description, other_description))
+                issues.append(
+                    LintIssue(
+                        "warning",
+                        "skill-overlap",
+                        f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}",
+                        (seen_at, other_seen_at),
+                    )
                 )
     return issues
 
@@ -188,7 +280,7 @@ def _agent_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
 def lint_config(
     config: AgentConfig, budget: int | None = None, overlap: float = DEFAULT_OVERLAP, repo: Path | None = None
 ) -> list[LintIssue]:
-    """Every problem found, in a fixed order: budget, memory files, rules, subagents."""
+    """Every problem found, in a fixed order: budget, memory files, rules, subagents, skills."""
     issues = []
     total = sum(chars for _, _, chars in always_loaded(config))
     if budget is not None and total > budget:
@@ -203,9 +295,10 @@ def lint_config(
                 "error",
                 "agents-md-ignored",
                 "AGENTS.md: Claude Code does not read it while CLAUDE.md exists; merge it into CLAUDE.md",
+                ("AGENTS.md",),
             )
         )
-    return issues + _rule_issues(config, repo) + _agent_issues(config, overlap)
+    return issues + _rule_issues(config, repo) + _agent_issues(config, overlap) + _skill_issues(config, overlap)
 
 
 def config_summary(config: AgentConfig, budget: int | None) -> str:

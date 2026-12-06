@@ -6,6 +6,28 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-06
+
+### Added
+
+- `report --baseline <paths>` compares the scorecard with the one of an earlier run: it prints the items that regressed or changed, exits 1 when an item that was `keep` is now `improve` or `remove`, adds `score_before` and `action_before` to the JUnit properties with a `failure` of type `regression`, and a `before` column to the page. (#80)
+- `power <suite>` says, with no model call, the smallest gain the cases of each artifact can show in `obey`, for the runs per case (`-n`) and the pass rate expected without the file (`--baseline`). `--gain` adds how many cases a gain of that size needs. (#78)
+- `obey` and `compare` say about how many cases would settle a difference that ended in `no clear difference`, in the terminal and as `cases_needed` under `difference`. The report also carries `paired_cases` and the bootstrap `p_value`. (#78)
+- `draft <suite> --config <dir>` writes a first suite for a configuration: cases for `obey` for each memory file, rule, subagent and skill, and prompts for `route` for each subagent. Every proposed case goes through the validation of a hand-written one, with a known good answer that must pass its checks and a known bad one that must fail them, and what does not pass is rejected with the reason. A second run skips the items already covered and replaces no file. It ends by saying what `obey` could show with the `dev` cases the suite has, as `power` does. (#76, #78)
+- `report <paths>` turns stored `triggers`, `compare`, `obey` and `route` reports into JUnit XML (`--junit FILE`) and one self-contained page (`--html FILE`), without a model call. A `triggers` or `route` prompt is a check that passes when at least `--min-rate` of its runs (default 0.5) did what was expected, and a `compare` or `obey` skill or file passes on the verdict `helps`. The command exits with 1 when a check failed or errored, which gives `route` and `triggers` a gate for a pipeline. `--latest` keeps the newest report of each command and subject. (#74)
+- `report` prints a scorecard with one line per memory file, rule, subagent and skill: `followed` and `effect` from `obey` and `compare`, `reached` from `route` and `triggers`, each from 0 to 100, and a score that is their plain mean. `--config <dir>` lists every item of the configuration, adds a `lint` dimension, and shows an item no report speaks about as `not measured`, without a score. With `--config` and no path it lists the configuration alone. `--min-score N` fails the report when a measured item scores under N. The page reads like the output of a test runner and shows one table row per item, with a filter, a search and an order by any column, and the JUnit file carries the scorecard as a testsuite named `items`. (#74)
+- `report` gives each item one action, with the reason: `remove` when the runs without it did better, `improve` when it has a lint finding, a failed prompt or a score under `--min-score`, `retest` when no difference was found, `measure` when no eval covers it, and `keep` otherwise. With `--config` each item also shows its `context`, the characters it loads in every session. (#74)
+
+### Changed
+
+- `lint --config` reads the skills of the configuration: `skill-frontmatter` for a `SKILL.md` without a name or a description, `skill-frontmatter-yaml` when only Claude Code can read it, `skill-description-length` over 1,024 characters, `skill-name` when the name is not the one of its directory, `duplicate-skill`, and `skill-overlap` for two descriptions that would compete. In `report --config`, a skill now has the `lint` dimension, as the other items do. A configuration whose skills have a problem can fail a `lint --config` that passed before. (#81)
+- `obey` on a suite with more than one artifact applies Holm's adjustment across them: a `helps` or `hurts` whose adjusted p-value is above 5% becomes `no clear difference`. The adjusted value is `p_value_holm` under `difference`, and the terminal says when the adjustment took a verdict back. A suite with one artifact is judged as before. (#78)
+- `report` gives a `retest` the reason the runs showed: the same pass rate in both arms, or a difference that is not clear and about how many cases would settle it. Reports written before this version keep the old reason. (#78)
+
+### Fixed
+
+- An interval that ends at zero no longer reads as `helps` or `hurts`: the limit could come out as 1.4e-17 through floating point, and the verdict took that for a difference. Cases that cancel out now report a difference of exactly 0. (#84)
+
 ## [0.9.0] - 2026-12-06
 
 ### Added
@@ -150,7 +172,8 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.7.0...v0.8.0

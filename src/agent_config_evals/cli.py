@@ -8,7 +8,8 @@ import json
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,8 @@ from . import __version__
 from .agent_config import load_agent_config
 from .checks import ClaudeJudge, ClaudePairJudge
 from .config_lint import config_summary, lint_config
+from .draft import DEFAULT_CASES, DraftError, draft_lines, run_draft
+from .draft import failed as draft_failed
 from .evals import (
     CalibrationReport,
     CompareReport,
@@ -39,8 +42,19 @@ from .evals import (
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
 from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tree_hash
+from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_lines, to_junit
+from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
+from .scorecard import (
+    Change,
+    action_lines,
+    build_scorecard,
+    change_lines,
+    compare_scorecards,
+    scorecard_lines,
+    scorecard_warnings,
+)
 from .spec import (
     CASE_FILE,
     ROUTING_FILE,
@@ -64,6 +78,7 @@ from .spec import (
     validate_routing,
     validate_suite,
 )
+from .stats import ALPHA, POWER, cases_for, detectable_difference
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
@@ -371,12 +386,20 @@ def print_compare(report: CompareReport) -> None:
     if interval:
         value, low, high = interval
         print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {report.verdict}")
+        _print_cases_needed(report)
     for p in report.pairwise:
         print(
             f"  preference {p.case}: with skill won {p.wins}, lost {p.losses}, tied {p.ties}"
             f"{f', {p.errors} error(s)' if p.errors else ''}  win rate {_pct(p.win_rate)}"
         )
     print(f"cost ${report.cost_usd:.4f}")
+
+
+def _print_cases_needed(report: CompareReport, indent: str = "") -> None:
+    needed = report.cases_needed()
+    if needed:
+        has = len(report.paired())
+        print(f"{indent}about {needed} cases like these would settle a difference of this size; it has {has}")
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -451,6 +474,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return _report_exit(report)
 
 
+def above_alpha(p_value: float | None) -> str:
+    """A p-value above 0.05 with the digits that show it: three, or four when three would read 0.050."""
+    if p_value is None:
+        return "not known"
+    return f"{p_value:.3f}" if round(p_value, 3) > ALPHA else f"{p_value:.4f}"
+
+
 def print_obey(report: ObeyReport) -> None:
     for artifact in report.artifacts:
         with_it, without_it = artifact.with_skill, artifact.without_skill
@@ -467,6 +497,12 @@ def print_obey(report: ObeyReport) -> None:
             f"  difference {value:+.0%} [{low:+.0%}, {high:+.0%}]  verdict: {artifact.verdict}"
             f"{f'  errors {errors}' if errors else ''}"
         )
+        _print_cases_needed(artifact, indent="    ")
+        if artifact.adjusted_away:
+            print(
+                f"    the interval alone is clear; after Holm's adjustment for the {len(report.artifacts)} "
+                f"artifacts of this run the p-value is {above_alpha(artifact.p_value_holm)}, above 0.05"
+            )
         denied = sum(bool(r.run.permission_denials) for arm in (with_it, without_it) for r in arm.results)
         if denied:
             print(
@@ -513,6 +549,46 @@ def cmd_obey(args: argparse.Namespace) -> int:
     )
     print(f"report: {_write_report(Path(args.out), 'obey', data)}")
     return obey_exit_code(report)
+
+
+# What `draft` assumes when it says what its suite could show: the defaults of `obey` and `power`, and a gain
+# large enough to be worth a file.
+HINT_RUNS, HINT_BASELINE, HINT_GAIN = 3, 0.5, 0.3
+
+
+def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: float | None = None) -> list[str]:
+    """What `obey` could show about each artifact with these cases, before any run is paid for."""
+    counts = Counter(case.artifact for case in cases if case.artifact is not None)
+    lines = []
+    for artifact, count in counts.items():
+        smallest = detectable_difference(count, runs, baseline)
+        shows = "too few to show any gain" if smallest is None else f"shows a gain of {smallest:.0%} or more"
+        lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
+        if gain is not None and (smallest is None or smallest > gain):
+            lines.append(f"    a gain of {gain:.0%} needs about {cases_for(gain, runs, baseline)} cases")
+    lines.append(
+        f"assumed: without the file the agent passes {baseline:.0%} of the runs, and a gain counts as shown "
+        f"when {POWER:.0%} of the experiments would end in a verdict"
+    )
+    return lines
+
+
+def cmd_power(args: argparse.Namespace) -> int:
+    if not 0 <= args.baseline < 1:
+        print("error: --baseline must be from 0 to under 1", file=sys.stderr)
+        return EXIT_USAGE
+    if args.gain is not None and not 0 < args.gain <= 1 - args.baseline:
+        print(f"error: --gain must be above 0 and leave room over the baseline of {args.baseline}", file=sys.stderr)
+        return EXIT_USAGE
+    suite = Path(args.suite)
+    if _print_issues(validate_suite(suite, None)):
+        return EXIT_INVALID
+    cases = _in_split(load_suite(suite), args.split)
+    if not cases:
+        print(f"error: no cases in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
+    print("\n".join(power_lines(cases, args.n, args.baseline, args.gain)))
+    return EXIT_OK
 
 
 def print_route(report: RouteReport) -> None:
@@ -735,6 +811,86 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    """Stored reports as a JUnit file and a page. 1 when a check failed or errored, so a pipeline can gate on it."""
+    if not 0.0 <= args.min_rate <= 1.0:
+        print("error: --min-rate must be between 0 and 1", file=sys.stderr)
+        return EXIT_USAGE
+    if args.min_score is not None and not 0.0 <= args.min_score <= 100.0:
+        print("error: --min-score must be between 0 and 100", file=sys.stderr)
+        return EXIT_USAGE
+    if not args.paths and not args.config:
+        print("error: give report paths, --config, or both", file=sys.stderr)
+        return EXIT_USAGE
+    config = load_agent_config(Path(args.config)) if args.config else None
+    try:
+        suites = collect([Path(p) for p in args.paths], args.min_rate, args.latest)
+    except ReportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    lint_issues = lint_config(config) if config is not None else ()
+    items = build_scorecard(suites, config, lint_issues)
+    changes: list[Change] = []
+    if args.baseline:
+        try:
+            earlier = collect([Path(p) for p in args.baseline], args.min_rate, args.latest)
+        except ReportError as exc:
+            print(f"error: baseline: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        # The lint of today's configuration on both sides: the baseline is about what the runs said then.
+        changes = compare_scorecards(build_scorecard(earlier, config, lint_issues), items, args.min_score)
+    warnings = scorecard_warnings(suites, config)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    lines = summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score)
+    print("\n".join(lines + (change_lines(changes) if args.baseline else [])))
+    pages = (
+        ("junit", args.junit, to_junit(suites, items, args.min_score, changes)),
+        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate, changes)),
+    )
+    for label, target, text in pages:
+        if target is None:
+            continue
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
+        print(f"{label}: {path}")
+    return EXIT_INVALID if failed(suites, items, args.min_score, changes) else EXIT_OK
+
+
+def cmd_draft(args: argparse.Namespace) -> int:
+    if args.cases < 1:
+        print("error: --cases must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    config = load_agent_config(Path(args.config))
+    proposer_config = _config(args)
+    proposer_config.no_tools = True
+    suite = Path(args.suite)
+    try:
+        drafts = run_draft(config, suite, ClaudeProposer(ClaudeRunner(proposer_config)), args.artifact, args.cases)
+    except DraftError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print("\n".join(draft_lines(drafts)))
+    if any(draft.drafted for draft in drafts):
+        cases = []
+        if (suite / "cases").is_dir():
+            if validate_suite(suite, None):
+                # A case that was there before and does not validate: the draft kept away from it, and so does this.
+                print(f"a case of the suite does not validate; run `agent-config-evals validate {suite}`")
+            else:
+                cases = _in_split(load_suite(suite), "dev")
+        if cases:
+            # A first suite is small, and a run that could not have ended in a verdict is money spent on nothing.
+            print(f"what `obey -n {HINT_RUNS}` could show with the dev cases the suite has now:")
+            print("\n".join(power_lines(cases, HINT_RUNS, HINT_BASELINE, HINT_GAIN)))
+        print(
+            "next: read the drafted cases, since each one says what a model read in the file, then run "
+            f"`agent-config-evals validate {suite} --config {args.config}` and `obey`"
+        )
+    return EXIT_INVALID if draft_failed(drafts) else EXIT_OK
+
+
 def load_labels(path: Path) -> list[LabeledAnswer]:
     """A YAML list of {rubric, answer, human: pass|fail, note?}."""
     try:
@@ -936,6 +1092,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_obey)
 
+    p = sub.add_parser("power", help="say what difference the cases of a suite could show, without running anything")
+    p.add_argument("suite", help="directory with cases/<name>/outcome.yaml, each naming the artifact it tests")
+    split_option(p)
+    p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
+    p.add_argument(
+        "--baseline",
+        type=float,
+        default=0.5,
+        metavar="RATE",
+        help="pass rate expected without the file, from 0 to under 1 (default: 0.5, the noisiest)",
+    )
+    p.add_argument("--gain", type=float, metavar="RATE", help="also say how many cases a gain of this size needs")
+    p.set_defaults(func=cmd_power)
+
     p = sub.add_parser("route", help="measure which subagent is called and which rule is loaded")
     p.add_argument("suite", help="directory with routing.yaml, and files/ for a project the prompts work on")
     p.add_argument(
@@ -957,6 +1127,58 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("old")
     p.add_argument("new")
     p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("report", help="turn stored reports into a JUnit file and a page, and fail on a failed check")
+    p.add_argument(
+        "paths",
+        nargs="*",
+        help="report files, run directories, or a directory of runs such as runs/; none with --config lists its items",
+    )
+    p.add_argument("--junit", metavar="FILE", help="write JUnit XML, the format CI servers read")
+    p.add_argument("--html", metavar="FILE", help="write one self-contained page")
+    p.add_argument(
+        "--min-rate",
+        type=float,
+        default=DEFAULT_MIN_RATE,
+        metavar="X",
+        help="share of runs a triggers or route prompt must get right to pass (default: 0.5)",
+    )
+    p.add_argument("--latest", action="store_true", help="keep only the newest report of each command and subject")
+    p.add_argument(
+        "--config",
+        metavar="DIR",
+        help="the configuration the reports measured: lists every item of it, measured or not, with its lint result",
+    )
+    p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
+    p.add_argument(
+        "--baseline",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="reports of an earlier run, a file or a directory: shows what changed per item and fails when an "
+        "item that was `keep` is now `improve` or `remove` (repeatable)",
+    )
+    p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("draft", help="write a first suite for a configuration, one item at a time")
+    p.add_argument("suite", help="directory the cases and routing.yaml are written to; existing files are kept")
+    p.add_argument(
+        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
+    )
+    p.add_argument(
+        "--artifact",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="draft only for this item, such as CLAUDE.md or .claude/rules/git.md; repeat for more",
+    )
+    p.add_argument("--cases", type=int, default=DEFAULT_CASES, help=f"cases per item (default: {DEFAULT_CASES})")
+    # The drafter makes one call per item and writes no report, so it takes no --jobs and no --out.
+    p.add_argument("--model", help="model alias or id passed to claude")
+    p.add_argument("--timeout", type=float, default=300.0, help="seconds per item (default: 300)")
+    p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
+    p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
+    p.set_defaults(func=cmd_draft, allow_tools=[])
 
     p = sub.add_parser("calibrate", help="measure how often the rubric judge agrees with human grades")
     p.add_argument("labels", help="YAML list of {rubric, answer, human: pass|fail}")

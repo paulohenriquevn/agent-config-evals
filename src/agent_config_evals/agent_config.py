@@ -62,9 +62,9 @@ class AgentConfig:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
 
-    def agent_names(self) -> list[str]:
-        """The subagents the configuration defines, by the name in their frontmatter."""
-        names = []
+    def agents(self) -> list[tuple[str, str]]:
+        """The subagents the configuration defines: the name in the frontmatter and the file that holds it."""
+        found = []
         for source, seen_at in self.files:
             if seen_at.startswith(".claude/agents/") and seen_at.endswith(".md"):
                 try:
@@ -72,8 +72,12 @@ class AgentConfig:
                 except SpecError:
                     continue  # no frontmatter, so the file defines no subagent a prompt could be routed to
                 if isinstance(name, str) and name.strip():
-                    names.append(name)
-        return names
+                    found.append((name, seen_at))
+        return found
+
+    def agent_names(self) -> list[str]:
+        """The subagents the configuration defines, by the name in their frontmatter."""
+        return [name for name, _ in self.agents()]
 
     def instruction_files(self) -> list[str]:
         """The files Claude Code reports a load for: CLAUDE.md and rules. It reads AGENTS.md without reporting it."""
