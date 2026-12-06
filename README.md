@@ -40,7 +40,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 993 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,001 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -369,6 +369,7 @@ It also reports files that sit in the configuration without taking effect:
 - A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
 - With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
+- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
 
@@ -534,7 +535,7 @@ The scorecard has one line per memory file, rule, subagent and skill. Each repor
 
 The score is the plain mean of the dimensions an item has. Equal weights are a convention of this tool and nobody measured them, so the page, the terminal and the JUnit file always show the dimensions next to the score. Two items with the same score can have different profiles. In the example above the subagent scores 75 with a `reached` of 50, because its clean lint counts as much as its routing.
 
-`--config <dir>` lists every item of the configuration. One that no report speaks about is `not measured` and has no score, which is different from a score of 0: the line shows what still has no eval, as a coverage report shows the lines no test ran. Skills get no `lint` dimension, since `lint --config` does not read them. With `--config` and no path, `report` lists the configuration before any eval exists: every item is `not measured`, and the page says how many there are.
+`--config <dir>` lists every item of the configuration. One that no report speaks about is `not measured` and has no score, which is different from a score of 0: the line shows what still has no eval, as a coverage report shows the lines no test ran. With `--config` and no path, `report` lists the configuration before any eval exists: every item is `not measured`, and the page says how many there are.
 
 ### What to do with each item
 

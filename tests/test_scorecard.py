@@ -234,7 +234,7 @@ def test_the_configuration_lists_every_item_measured_or_not(tmp_path: Path) -> N
         Item("memory", "CLAUDE.md", {"lint": 100.0}, context_chars=8),
         Item("rule", ".claude/rules/git.md", {"lint": 100.0}, context_chars=6),
         Item("agent", "reviewer", dict.fromkeys(("followed", "effect", "reached", "lint"), 100.0), (), "helps", 0, 22),
-        Item("skill", "demo", {}, context_chars=5),
+        Item("skill", "demo", {"lint": 100.0}, context_chars=5),
     ]
     assert [item.measured for item in items] == [False, False, True, False]
     assert [item.score for item in items] == [None, None, 100.0, None]
@@ -253,7 +253,7 @@ def test_a_directory_of_skills_without_its_own_skill_file_is_not_an_item(tmp_pat
         )
     )
 
-    assert build_scorecard([], config) == [Item("skill", "demo", {}, context_chars=5)]
+    assert build_scorecard([], config) == [Item("skill", "demo", {"lint": 100.0}, context_chars=5)]
 
 
 def test_lint_is_100_clean_50_with_a_warning_and_0_with_an_error(tmp_path: Path) -> None:
