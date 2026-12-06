@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `diff` reads the reports of `obey` and `route`: what changed in the setup, then each artifact or target with the cases and prompts whose rate moved. (#88)
+
 ## [0.10.0] - 2026-12-06
 
 ### Added

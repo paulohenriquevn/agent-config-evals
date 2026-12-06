@@ -40,7 +40,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,020 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,023 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -481,6 +481,8 @@ preference     status-code: win rate 0% -> 100%  (+100%)
 ```
 
 `diff` says first what changed in the setup (skill, evals, model, CLI), so a moved number is never read without its cause. Run the same evals after a model or Claude Code update to see whether a skill still earns its place.
+
+It reads the reports of `obey` and `route` too. For `obey` it prints, for each file, the obedience, the rate without it, the difference, the verdict and the cases that moved. For `route` it prints precision and recall, then each subagent or file with the prompts whose rate moved. The setup lines are the configuration, the suite, the model, the CLI and the allowed tools.
 
 ## Reports for a pipeline and for people
 
