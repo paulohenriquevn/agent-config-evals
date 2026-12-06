@@ -112,7 +112,8 @@ def paired_bootstrap(
     diffs = []
     for _ in range(iterations):
         picks = [cases[rng.randrange(len(cases))] for _ in cases]
-        diffs.append(sum(resample(a) - resample(b) for a, b in picks) / len(picks))
+        # Rounded, since a sum of thirds can land a hair above zero and a hair is enough for a verdict.
+        diffs.append(round(sum(resample(a) - resample(b) for a, b in picks) / len(picks), 12))
     return observed, sorted(diffs)
 
 
