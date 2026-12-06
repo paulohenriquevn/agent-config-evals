@@ -102,7 +102,7 @@ STYLE
 </section>
 <section class="method" id="method">
 <h2>how to read this</h2>
-<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least 60% of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. An error means no run could be graded, and a skipped check had no baseline to compare with.</p>
+<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least 60% of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. When one <code>obey</code> run judged several files, the difference also has to survive Holm's adjustment across them, so a file can fail with an interval that is above zero. An error means no run could be graded, and a skipped check had no baseline to compare with.</p>
 <p>The score of an item is the plain mean of the dimensions it has, each from 0 to 100. The equal weights are a convention of this tool and nobody measured them, so read the dimensions before the score. A measured item under 60 fails the report.</p>
 <dl><dt>followed</dt><dd>How often the checks pass with the item installed.</dd><dt>effect</dt><dd>How much of that is lost when the item is removed.</dd><dt>reached</dt><dd>F1 of the prompts that should and should not reach it.</dd><dt>lint</dt><dd>100 clean, 50 with a warning, 0 with an error.</dd></dl>
 <p>The action of an item is the first of these rules that applies to it. The context is the number of characters the item puts in every session.</p>

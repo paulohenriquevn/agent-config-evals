@@ -491,6 +491,11 @@ def print_obey(report: ObeyReport) -> None:
             f"{f'  errors {errors}' if errors else ''}"
         )
         _print_cases_needed(artifact, indent="    ")
+        if artifact.adjusted_away:
+            print(
+                f"    the interval alone is clear; after Holm's adjustment for the {len(report.artifacts)} "
+                f"artifacts of this run the p-value is {artifact.p_value_holm:.3f}, above 0.05"
+            )
         denied = sum(bool(r.run.permission_denials) for arm in (with_it, without_it) for r in arm.results)
         if denied:
             print(
@@ -861,10 +866,16 @@ def cmd_draft(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     print("\n".join(draft_lines(drafts)))
     if any(draft.drafted for draft in drafts):
-        cases = load_suite(suite) if (suite / "cases").is_dir() else []
+        cases = []
+        if (suite / "cases").is_dir():
+            if validate_suite(suite, None):
+                # A case that was there before and does not validate: the draft kept away from it, and so does this.
+                print(f"a case of the suite does not validate; run `agent-config-evals validate {suite}`")
+            else:
+                cases = _in_split(load_suite(suite), "dev")
         if cases:
             # A first suite is small, and a run that could not have ended in a verdict is money spent on nothing.
-            print(f"what `obey -n {HINT_RUNS}` could show with the cases the suite has now:")
+            print(f"what `obey -n {HINT_RUNS}` could show with the dev cases the suite has now:")
             print("\n".join(power_lines(cases, HINT_RUNS, HINT_BASELINE, HINT_GAIN)))
         print(
             "next: read the drafted cases, since each one says what a model read in the file, then run "

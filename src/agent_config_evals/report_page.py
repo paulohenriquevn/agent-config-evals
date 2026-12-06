@@ -457,8 +457,6 @@ def _before_cell(change: Change) -> str:
 
 def _item_row(index: int, item: Item, min_score: float | None, change: Change | None = None) -> str:
     state = _item_state(item, min_score)
-    if change is not None and change.regressed:
-        state = "below"
     before = "" if change is None else _before_cell(change)
     if item.score is None:
         score = '<td class="num score none">-</td>'
@@ -653,6 +651,8 @@ def _method(min_rate: float, min_score: float | None, has_items: bool) -> str:
         f"<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least {_percent(min_rate)} "
         "of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes "
         "when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. "
+        "When one <code>obey</code> run judged several files, the difference also has to survive Holm's "
+        "adjustment across them, so a file can fail with an interval that is above zero. "
         "An error means no run could be graded, and a skipped check had no baseline to compare with.</p>\n"
         f"{score}"
         "</section>"
