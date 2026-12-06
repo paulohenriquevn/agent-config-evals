@@ -103,6 +103,7 @@ class LintIssue:
     severity: str  # "error" or "warning"
     code: str
     message: str
+    files: tuple[str, ...] = ()  # the configuration files the issue is about, as the agent sees them
 
     def __str__(self) -> str:
         return f"{self.severity:<7} {self.code:<20} {self.message}"

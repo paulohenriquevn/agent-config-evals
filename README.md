@@ -38,7 +38,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 646 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 831 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -317,7 +317,7 @@ The rule with `paths: src/**/*.py` loaded in every run that read `src/app.py` an
 
 Every prompt runs in a copy of `<suite>/files/` when the suite has one. A rule with `paths` loads only after the agent reads a file that matches, so the suite has to ship that file. A subagent call is read from the run's stream. A load is recorded by an `InstructionsLoaded` hook passed on the command line, which writes outside the run's directory.
 
-Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses a `loads: AGENTS.md` prompt. Use `obey` for that file. Each subagent and each file needs at least one prompt expected to reach it and one expected not to, and `validate <suite> --config <dir>` checks that before any run. `route` exits with 0 whatever the rates are, and 1 when the suite is invalid.
+Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses a `loads: AGENTS.md` prompt. Use `obey` for that file. Each subagent and each file needs at least one prompt expected to reach it and one expected not to, and `validate <suite> --config <dir>` checks that before any run. `route` exits with 0 whatever the rates are, and 1 when the suite is invalid. To fail a pipeline on the rates, run [`report`](#reports-for-a-pipeline-and-for-people) on the result.
 
 ### Check a configuration without a run
 
@@ -419,6 +419,87 @@ preference     status-code: win rate 0% -> 100%  (+100%)
 ```
 
 `diff` says first what changed in the setup (skill, evals, model, CLI), so a moved number is never read without its cause. Run the same evals after a model or Claude Code update to see whether a skill still earns its place.
+
+## Reports for a pipeline and for people
+
+`report` turns stored reports into two files, as `coverage xml` and `coverage html` do for a test run. It reads the JSON the measuring commands wrote and calls no model.
+
+```sh
+uv run agent-config-evals report runs/ --config examples/zebra-routing/config --min-score 80 \
+  --junit report.xml --html report.html
+```
+
+```
+route examples/zebra-routing/config  3 passed, 1 failed  (runs/20261205T143708697406Z-route/route.json)
+  FAILED  [agent zebra-reporter] [yes] What is the zebra-77 status code of the example service?: reached in 1 of 3 runs (33%), expected to reach, needs 50%
+4 check(s): 3 passed, 1 failed
+items: 2 of 3 measured, average score 88
+    -  memory CLAUDE.md  not measured, lint 100
+  100  rule   .claude/rules/python.md  reached 100, lint 100
+   75  agent  zebra-reporter  reached 50, lint 100  BELOW 80
+actions: 1 improve, 1 measure, 1 keep
+  improve  agent  zebra-reporter  score 75 is under 80; 1 prompt about it failed
+junit: report.xml
+html: report.html
+```
+
+That is the output for the `route` run of the bundled example on 2026-12-05, and this is the page:
+
+![The report page: the result in one line, the counts, one table row per item, then each report](docs/report.png)
+
+A path is a report file, one run directory, or a directory of runs. `--latest` keeps the newest report of each command and subject, for a `runs/` directory that holds history.
+
+Each report becomes a set of checks:
+
+| Report | One check per | Passes when |
+|---|---|---|
+| `triggers`, `route` | prompt | the share of runs that did what was expected is at least `--min-rate` (default 0.5) |
+| `compare`, `obey` | skill or file | the verdict is `helps` |
+
+A prompt whose runs all errored, or an arm with no graded run, is an error. A `compare` run with `--no-baseline` is skipped. `report` exits with 1 when a check failed or errored, 0 otherwise, and 2 when a path holds no report it can read. That gives `route` and `triggers` the gate their own exit codes do not have. With three runs per prompt the rate moves a lot from one execution to the next, so raise `-n` before a pipeline depends on it.
+
+`report.xml` is JUnit XML, which GitHub Actions, GitLab and Jenkins read through their test report steps: one `testsuite` per report and one `testcase` per check, with a `failure`, `error` or `skipped` element that carries the same message as the terminal. JUnit knows pass and fail only, so the rate, the counts, the interval of a difference and the cost go into `properties`. The JSON stays the full record.
+
+`report.html` is one file: the style and the script are inline and it fetches nothing, so it can be stored as a build artifact and opened from there. It reads like the output of a test runner: the result in one line (`PASS`, `FAIL` or `NO CHECKS`), then the counts of the checks, the average score and where the numbers came from. Below come one table row per item, with the score and every dimension, and each report with its checks. A prompt shows one dot per run, filled when the run did what was expected. A skill or a file shows the pass rate with it and without it as two bars. The items can be filtered and searched (`/` puts the cursor in the search), and ordered by any column with a click on its header, and the page follows the light or dark setting of the system, with a switch. Without the script it still shows everything.
+
+### A score per item
+
+The scorecard has one line per memory file, rule, subagent and skill. Each report says something about some of them, on a scale from 0 to 100:
+
+| Dimension | What it is | Comes from |
+|---|---|---|
+| `followed` | how often the checks pass with the item installed | `obey`, `compare` |
+| `effect` | the difference between the runs with the item and without it, from 0 to 100; an item that makes no difference or hurts gets 0 | `obey`, `compare` |
+| `reached` | F1 of precision and recall: the prompts written for the item reach it, and the others do not | `route`, `triggers` |
+| `lint` | 100 when `lint --config` finds nothing about the file, 50 with a warning, 0 with an error | `--config` |
+
+The score is the plain mean of the dimensions an item has. Equal weights are a convention of this tool and nobody measured them, so the page, the terminal and the JUnit file always show the dimensions next to the score. Two items with the same score can have different profiles. In the example above the subagent scores 75 with a `reached` of 50, because its clean lint counts as much as its routing.
+
+`--config <dir>` lists every item of the configuration. One that no report speaks about is `not measured` and has no score, which is different from a score of 0: the line shows what still has no eval, as a coverage report shows the lines no test ran. Skills get no `lint` dimension, since `lint --config` does not read them. With `--config` and no path, `report` lists the configuration before any eval exists: every item is `not measured`, and the page says how many there are.
+
+### What to do with each item
+
+Next to the score, `report` gives each item one action. It is the first of these rules that applies:
+
+| Action | When |
+|---|---|
+| `remove` | the last `obey` or `compare` said `hurts`: the runs without the item did better |
+| `improve` | the item has a lint finding, a prompt about it failed its check in the last `route` or `triggers`, or its score is under `--min-score` |
+| `retest` | the verdict was `no clear difference`: more runs either show an effect or the item can go |
+| `measure` | no eval covers the item |
+| `keep` | the item was measured and none of the rules above applies |
+
+The terminal prints the count of each action and one line, with the reason, for every item to remove, improve or retest. The page has the action and the reason in each row, and the JUnit file carries them as the properties `action` and `action_reason`.
+
+With `--config`, each item also shows its `context`: the characters it puts in the context of every session, as `lint --config` counts them. A memory file or a rule without `paths` loads whole, a skill or a subagent loads its description, and a rule with `paths` costs 0. The context does not enter the score. It is there to be read next to `effect`: an item that costs a lot and shows no effect is the first one to question.
+
+The action is a reading of the numbers and inherits their limits. A verdict comes from a number of runs of a model that varies, so `remove` and `retest` are as strong as the interval behind them, and `keep` means only that the evals written so far found nothing against the item.
+
+`--min-score N` fails the report when a measured item scores under N. An item that was not measured never fails it. In the JUnit file the scorecard is a last `testsuite` named `items`, where an item under the line is a `failure` and an item not measured is `skipped`.
+
+A later report replaces what an earlier one said about the same dimension of the same item. `obey` and `route` record the sha256 of the configuration they ran, and `report` warns when two reports, or a report and `--config`, do not agree on it, because items with the same name would be shown as one.
+
+`report` reads `triggers`, `compare`, `obey` and `route` reports, and refuses a file without a `meta` block.
 
 ## Safety and cost
 

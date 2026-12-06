@@ -39,8 +39,11 @@ from .evals import (
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
 from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tree_hash
+from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_lines, to_junit
+from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
+from .scorecard import action_lines, build_scorecard, scorecard_lines, scorecard_warnings
 from .spec import (
     CASE_FILE,
     ROUTING_FILE,
@@ -735,6 +738,44 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    """Stored reports as a JUnit file and a page. 1 when a check failed or errored, so a pipeline can gate on it."""
+    if not 0.0 <= args.min_rate <= 1.0:
+        print("error: --min-rate must be between 0 and 1", file=sys.stderr)
+        return EXIT_USAGE
+    if args.min_score is not None and not 0.0 <= args.min_score <= 100.0:
+        print("error: --min-score must be between 0 and 100", file=sys.stderr)
+        return EXIT_USAGE
+    if not args.paths and not args.config:
+        print("error: give report paths, --config, or both", file=sys.stderr)
+        return EXIT_USAGE
+    config = load_agent_config(Path(args.config)) if args.config else None
+    try:
+        suites = collect([Path(p) for p in args.paths], args.min_rate, args.latest)
+    except ReportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    items = build_scorecard(suites, config, lint_config(config) if config is not None else ())
+    warnings = scorecard_warnings(suites, config)
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    print(
+        "\n".join(summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score))
+    )
+    pages = (
+        ("junit", args.junit, to_junit(suites, items, args.min_score)),
+        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate)),
+    )
+    for label, target, text in pages:
+        if target is None:
+            continue
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
+        print(f"{label}: {path}")
+    return EXIT_INVALID if failed(suites, items, args.min_score) else EXIT_OK
+
+
 def load_labels(path: Path) -> list[LabeledAnswer]:
     """A YAML list of {rubric, answer, human: pass|fail, note?}."""
     try:
@@ -957,6 +998,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("old")
     p.add_argument("new")
     p.set_defaults(func=cmd_diff)
+
+    p = sub.add_parser("report", help="turn stored reports into a JUnit file and a page, and fail on a failed check")
+    p.add_argument(
+        "paths",
+        nargs="*",
+        help="report files, run directories, or a directory of runs such as runs/; none with --config lists its items",
+    )
+    p.add_argument("--junit", metavar="FILE", help="write JUnit XML, the format CI servers read")
+    p.add_argument("--html", metavar="FILE", help="write one self-contained page")
+    p.add_argument(
+        "--min-rate",
+        type=float,
+        default=DEFAULT_MIN_RATE,
+        metavar="X",
+        help="share of runs a triggers or route prompt must get right to pass (default: 0.5)",
+    )
+    p.add_argument("--latest", action="store_true", help="keep only the newest report of each command and subject")
+    p.add_argument(
+        "--config",
+        metavar="DIR",
+        help="the configuration the reports measured: lists every item of it, measured or not, with its lint result",
+    )
+    p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
+    p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("calibrate", help="measure how often the rubric judge agrees with human grades")
     p.add_argument("labels", help="YAML list of {rubric, answer, human: pass|fail}")
