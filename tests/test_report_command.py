@@ -1,0 +1,325 @@
+"""`report` through `main`: what it prints, what it writes, and the exit code a pipeline gates on."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from xml.etree import ElementTree
+
+import pytest
+
+from agent_config_evals.cli import build_parser, main
+from agent_config_evals.scaffold import new_skill
+
+FAKE = str(Path(__file__).parent / "fake_claude.py")
+EXAMPLES = Path(__file__).parent.parent / "examples"
+
+TRIGGERS = """\
+- prompt: "show me the demo"
+  should_trigger: true
+- prompt: "write a poem"
+  should_trigger: false
+"""
+CASE = """\
+prompt: "Give me the demo code."
+checks:
+  - contains: "ZEBRA"
+"""
+
+
+def prompt(text: str, expected: bool, hits: int) -> dict[str, Any]:
+    return {"prompt": text, "kind": "agent", "target": "helper", "expected": expected, "hits": hits, "runs": 4}
+
+
+def route_file(root: Path, run: str, *prompts: dict[str, Any]) -> Path:
+    path = root / run / "route.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"meta": {"command": "route"}, "config": "cfg", "cost_usd": 0.5, "prompts": prompts}))
+    return path
+
+
+def test_a_passing_report_exits_0_and_prints_the_totals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 4), prompt("write a poem", False, 0))
+
+    code = main(["report", str(path)])
+
+    out, err = capsys.readouterr()
+    assert (code, err) == (0, "")
+    assert out == f"route cfg  2 passed  ({path})\n2 check(s): 2 passed\n"
+    assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == ["route.json"]
+
+
+def test_a_failed_check_exits_1_and_still_writes_both_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 1))
+    junit, page = tmp_path / "out" / "deep" / "report.xml", tmp_path / "out" / "index.html"
+
+    code = main(["report", str(tmp_path), "--junit", str(junit), "--html", str(page)])
+
+    out, err = capsys.readouterr()
+    assert (code, err) == (1, "")
+    assert out == (
+        f"route cfg  1 failed  ({path})\n"
+        "  FAILED  [agent helper] [yes] ask the helper: reached in 1 of 4 runs (25%), expected to reach, needs 50%\n"
+        "1 check(s): 1 failed\n"
+        f"junit: {junit}\n"
+        f"html: {page}\n"
+    )
+    assert ElementTree.fromstring(junit.read_text(encoding="utf-8")).get("failures") == "1"
+    assert page.read_text(encoding="utf-8").startswith("<!doctype html>\n")
+
+
+def test_min_rate_and_latest_reach_the_checks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    route_file(tmp_path, "20261201-route", prompt("ask the helper", True, 4))
+    newest = route_file(tmp_path, "20261202-route", prompt("ask the helper", True, 1))
+
+    strict = main(["report", str(tmp_path), "--latest"])
+    first = capsys.readouterr().out
+    lenient = main(["report", str(tmp_path), "--latest", "--min-rate", "0.25"])
+    second = capsys.readouterr().out
+
+    assert (strict, lenient) == (1, 0)
+    assert first.splitlines()[0] == f"route cfg  1 failed  ({newest})"
+    assert second == f"route cfg  1 passed  ({newest})\n1 check(s): 1 passed\n"
+
+
+def test_a_path_without_a_report_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["report", str(tmp_path), "--junit", str(tmp_path / "report.xml")])
+
+    assert (code, capsys.readouterr().err) == (
+        2,
+        f"error: {tmp_path}: no triggers, compare, obey or route report found\n",
+    )
+    assert not (tmp_path / "report.xml").exists()
+
+
+@pytest.mark.parametrize("value", ["-0.1", "1.5"])
+def test_min_rate_outside_0_and_1_exits_2(value: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 4))
+
+    code = main(["report", str(path), f"--min-rate={value}"])
+
+    assert (code, capsys.readouterr().err) == (2, "error: --min-rate must be between 0 and 1\n")
+
+
+@pytest.mark.parametrize("value", ["0", "1"])
+def test_min_rate_accepts_its_two_ends(value: str, tmp_path: Path) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 4))
+
+    assert main(["report", str(path), "--min-rate", value]) == 0
+
+
+def test_report_parser_defaults() -> None:
+    values = vars(build_parser().parse_args(["report", "runs", "more"]))
+    values.pop("func")
+
+    assert values == {
+        "command": "report",
+        "paths": ["runs", "more"],
+        "junit": None,
+        "html": None,
+        "min_rate": 0.5,
+        "latest": False,
+        "config": None,
+        "min_score": None,
+    }
+
+
+def test_report_reads_what_the_four_measuring_commands_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "log.jsonl"))
+    skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
+    (skill / "evals" / "triggers.yaml").write_text(TRIGGERS)
+    (skill / "evals" / "cases" / "example" / "outcome.yaml").write_text(CASE)
+    out = str(tmp_path / "runs")
+    common = ["--claude-bin", FAKE, "--out", out, "-n", "2"]
+    routing, conventions = EXAMPLES / "zebra-routing", EXAMPLES / "git-conventions"
+    main(["triggers", str(skill), *common])
+    main(["compare", str(skill), *common])
+    main(["route", str(routing / "suite"), "--config", str(routing / "config"), *common])
+    main(["obey", str(conventions / "suite"), "--config", str(conventions / "config"), *common])
+    capsys.readouterr()
+    junit, page = tmp_path / "report.xml", tmp_path / "report.html"
+
+    code = main(["report", out, "--junit", str(junit), "--html", str(page)])
+
+    (warning,) = capsys.readouterr().err.splitlines()
+    assert warning.startswith("warning: ") and "obey.json measured a configuration other than the one" in warning
+    assert code in (0, 1)
+    root = ElementTree.fromstring(junit.read_text(encoding="utf-8"))
+    suites = {suite.attrib["name"].split(":")[0]: int(suite.attrib["tests"]) for suite in root.findall("testsuite")}
+    assert suites == {"triggers": 2, "compare": 1, "route": 4, "obey": 1, "items": 4}
+    assert root.get("tests") == "12"
+    items = root.findall("testsuite")[-1]
+    assert [(case.get("classname"), case.get("name")) for case in items.findall("testcase")] == [
+        ("items.memory", "CLAUDE.md"),
+        ("items.rule", ".claude/rules/python.md"),
+        ("items.agent", "zebra-reporter"),
+        ("items.skill", "demo"),
+    ]
+    assert page.read_text(encoding="utf-8").count('<li class="check ') == 8
+
+
+def test_the_page_alone_is_written_when_only_the_page_is_asked_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 4))
+    page = tmp_path / "report.html"
+
+    code = main(["report", str(path), "--html", str(page)])
+
+    assert code == 0
+    assert capsys.readouterr().out.splitlines()[-1] == f"html: {page}"
+    assert page.exists()
+    assert not list(tmp_path.glob("*.xml"))
+
+
+CONFIG = {
+    "CLAUDE.md": "Use git switch.\n",
+    ".claude/rules/git.md": "Never force push.\n",
+    ".claude/agents/helper.md": "---\nname: helper\ndescription: Helps with tables.\n---\nHelp.\n",
+}
+
+
+def config_dir(root: Path) -> Path:
+    for rel, text in CONFIG.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
+
+
+def targeted(root: Path, precision: float | None, recall: float) -> Path:
+    path = root / "runs" / "run" / "route.json"
+    path.parent.mkdir(parents=True)
+    data = {
+        "meta": {"command": "route"},
+        "config": "cfg",
+        "prompts": [prompt("ask the helper", True, 4)],
+        "targets": [{"kind": "agent", "target": "helper", "precision": precision, "recall": recall}],
+    }
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_the_scorecard_is_printed_after_the_checks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = targeted(tmp_path, 1.0, 0.5)
+
+    code = main(["report", str(path)])
+
+    assert code == 0
+    assert capsys.readouterr().out == (
+        f"route cfg  1 passed  ({path})\n"
+        "1 check(s): 1 passed\n"
+        "items: 1 of 1 measured, average score 67\n"
+        "   67  agent  helper  reached 67\n"
+        "actions: 1 keep\n"
+    )
+
+
+def test_config_lists_every_item_and_adds_its_lint_result(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = targeted(tmp_path, 1.0, 1.0)
+    config = config_dir(tmp_path / "cfg")
+
+    code = main(["report", str(path), "--config", str(config)])
+
+    out, err = capsys.readouterr()
+    assert (code, err) == (0, "")
+    assert out.splitlines()[2:] == [
+        "items: 1 of 3 measured, average score 100",
+        "    -  memory CLAUDE.md  not measured, lint 100",
+        "    -  rule   .claude/rules/git.md  not measured, lint 100",
+        "  100  agent  helper  reached 100, lint 100",
+        "actions: 2 measure, 1 keep",
+    ]
+
+
+def test_a_measured_item_under_min_score_fails_the_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = targeted(tmp_path, 1.0, 0.5)
+    junit = tmp_path / "report.xml"
+
+    passing = main(["report", str(path), "--min-score", "66"])
+    capsys.readouterr()
+    failing = main(
+        ["report", str(path), "--min-score", "70", "--junit", str(junit), "--html", str(tmp_path / "r.html")]
+    )
+
+    assert (passing, failing) == (0, 1)
+    assert "   67  agent  helper  reached 67  BELOW 70\n" in capsys.readouterr().out
+    failure = ElementTree.fromstring(junit.read_text()).find("testsuite[@name='items']/testcase/failure")
+    assert failure is not None and failure.get("message") == "score 67 is under 70"
+    assert '<tr class="below" ' in (tmp_path / "r.html").read_text()
+
+
+@pytest.mark.parametrize("value", ["-1", "100.5"])
+def test_min_score_outside_0_and_100_exits_2(value: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = targeted(tmp_path, 1.0, 1.0)
+
+    code = main(["report", str(path), f"--min-score={value}"])
+
+    assert (code, capsys.readouterr().err) == (2, "error: --min-score must be between 0 and 100\n")
+
+
+@pytest.mark.parametrize("value", ["0", "100"])
+def test_min_score_accepts_its_two_ends(value: str, tmp_path: Path) -> None:
+    assert main(["report", str(targeted(tmp_path, 1.0, 1.0)), "--min-score", value]) == 0
+
+
+def test_a_report_of_another_configuration_is_warned_about_on_stderr_and_on_the_page(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = targeted(tmp_path, 1.0, 1.0)
+    data = json.loads(path.read_text())
+    data["meta"]["config_sha256"] = "0" * 64
+    path.write_text(json.dumps(data))
+    config = config_dir(tmp_path / "cfg")
+    page = tmp_path / "r.html"
+
+    code = main(["report", str(path), "--config", str(config), "--html", str(page)])
+
+    text = (
+        f"{path} measured a configuration other than the configuration at {config}, or another version of it; "
+        "items with the same name are shown as one"
+    )
+    assert (code, capsys.readouterr().err) == (0, f"warning: {text}\n")
+    assert f'<p class="notice">warning: {text}</p>' in page.read_text()
+
+
+def test_a_config_that_is_not_one_exits_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["report", str(targeted(tmp_path, 1.0, 1.0)), "--config", str(tmp_path / "nowhere")])
+
+    assert (code, capsys.readouterr().err) == (1, f"error: {tmp_path / 'nowhere'}: not a directory\n")
+
+
+def test_min_rate_reaches_the_page(tmp_path: Path) -> None:
+    path = route_file(tmp_path, "run", prompt("ask the helper", True, 3))
+    page = tmp_path / "r.html"
+
+    main(["report", str(path), "--min-rate", "0.75", "--html", str(page)])
+
+    assert "as expected, needs 75%</p>" in page.read_text()
+
+
+def test_config_alone_lists_its_items_as_not_measured(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = config_dir(tmp_path / "cfg")
+    page = tmp_path / "r.html"
+
+    code = main(["report", "--config", str(config), "--html", str(page)])
+
+    out, err = capsys.readouterr()
+    assert (code, err) == (0, "")
+    assert out == (
+        "0 check(s)\n"
+        "items: 0 of 3 measured, average score -\n"
+        "    -  memory CLAUDE.md  not measured, lint 100\n"
+        "    -  rule   .claude/rules/git.md  not measured, lint 100\n"
+        "    -  agent  helper  not measured, lint 100\n"
+        "actions: 3 measure\n"
+        f"html: {page}\n"
+    )
+    assert page.read_text().count('<tr class="unmeasured"') == 3
+
+
+def test_no_path_and_no_config_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["report"]) == 2
+    assert capsys.readouterr().err == "error: give report paths, --config, or both\n"

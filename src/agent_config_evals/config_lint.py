@@ -132,6 +132,7 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
                         "error",
                         "rule-frontmatter",
                         f"{seen_at}: {yaml_error}; Claude Code did not load a rule like this at all",
+                        (seen_at,),
                     )
                 )
             else:
@@ -140,6 +141,7 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
                         "warning",
                         "rule-frontmatter",
                         f"{seen_at}: {yaml_error}; Claude Code loads it in every session and ignores the frontmatter",
+                        (seen_at,),
                     )
                 )
             continue
@@ -147,7 +149,10 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
         if repo is not None and globs and not any(glob_matches(g, f) for g in globs for f in repo_files):
             issues.append(
                 LintIssue(
-                    "warning", "rule-paths-unmatched", f"{seen_at}: paths {', '.join(globs)} match no file under {repo}"
+                    "warning",
+                    "rule-paths-unmatched",
+                    f"{seen_at}: paths {', '.join(globs)} match no file under {repo}",
+                    (seen_at,),
                 )
             )
     return issues
@@ -155,32 +160,46 @@ def _rule_issues(config: AgentConfig, repo: Path | None) -> list[LintIssue]:
 
 def _agent_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
     issues = []
-    agents: list[tuple[str, str]] = []
+    agents: list[tuple[str, str, str]] = []
     defined_in: dict[str, str] = {}
     for source, seen_at in config.files:
         if not _is_agent(seen_at):
             continue
         data, _, missing_frontmatter = _frontmatter(source)
         if missing_frontmatter is not None:
-            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: {missing_frontmatter}"))
+            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: {missing_frontmatter}", (seen_at,)))
             continue
         name, description = _text(data.get("name")), _text(data.get("description"))
         missing = [key for key, value in (("name", name), ("description", description)) if not value]
         if missing:
-            issues.append(LintIssue("error", "agent-frontmatter", f"{seen_at}: missing {', '.join(missing)}"))
+            issues.append(
+                LintIssue("error", "agent-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
+            )
             continue
         if name in defined_in:
-            issues.append(LintIssue("error", "duplicate-agent", f"{name}: defined in {defined_in[name]} and {seen_at}"))
+            issues.append(
+                LintIssue(
+                    "error",
+                    "duplicate-agent",
+                    f"{name}: defined in {defined_in[name]} and {seen_at}",
+                    (defined_in[name], seen_at),
+                )
+            )
             continue
         defined_in[name] = seen_at
-        agents.append((name, description))
-    for i, (name, description) in enumerate(agents):
-        for other, other_description in agents[i + 1 :]:
+        agents.append((name, description, seen_at))
+    for i, (name, description, seen_at) in enumerate(agents):
+        for other, other_description, other_seen_at in agents[i + 1 :]:
             score = similarity(description, other_description)
             if score >= overlap:
                 shared = ", ".join(shared_terms(description, other_description))
                 issues.append(
-                    LintIssue("warning", "agent-overlap", f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}")
+                    LintIssue(
+                        "warning",
+                        "agent-overlap",
+                        f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}",
+                        (seen_at, other_seen_at),
+                    )
                 )
     return issues
 
@@ -203,6 +222,7 @@ def lint_config(
                 "error",
                 "agents-md-ignored",
                 "AGENTS.md: Claude Code does not read it while CLAUDE.md exists; merge it into CLAUDE.md",
+                ("AGENTS.md",),
             )
         )
     return issues + _rule_issues(config, repo) + _agent_issues(config, overlap)

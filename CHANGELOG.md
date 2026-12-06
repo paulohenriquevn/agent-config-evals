@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `report <paths>` turns stored `triggers`, `compare`, `obey` and `route` reports into JUnit XML (`--junit FILE`) and one self-contained page (`--html FILE`), without a model call. A `triggers` or `route` prompt is a check that passes when at least `--min-rate` of its runs (default 0.5) did what was expected, and a `compare` or `obey` skill or file passes on the verdict `helps`. The command exits with 1 when a check failed or errored, which gives `route` and `triggers` a gate for a pipeline. `--latest` keeps the newest report of each command and subject. (#74)
+- `report` prints a scorecard with one line per memory file, rule, subagent and skill: `followed` and `effect` from `obey` and `compare`, `reached` from `route` and `triggers`, each from 0 to 100, and a score that is their plain mean. `--config <dir>` lists every item of the configuration, adds a `lint` dimension, and shows an item no report speaks about as `not measured`, without a score. With `--config` and no path it lists the configuration alone. `--min-score N` fails the report when a measured item scores under N. The page reads like the output of a test runner and shows one table row per item, with a filter, a search and an order by any column, and the JUnit file carries the scorecard as a testsuite named `items`. (#74)
+- `report` gives each item one action, with the reason: `remove` when the runs without it did better, `improve` when it has a lint finding, a failed prompt or a score under `--min-score`, `retest` when no difference was found, `measure` when no eval covers it, and `keep` otherwise. With `--config` each item also shows its `context`, the characters it loads in every session. (#74)
+
 ## [0.9.0] - 2026-12-06
 
 ### Added
