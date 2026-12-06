@@ -97,6 +97,19 @@ _META_KEYS = (
     "split",
     "test_set_sha256",
 )
+# What a run on a configuration depends on: `obey` and `route` have no skill directory to hash.
+_CONFIG_META_KEYS = (
+    "claude_cli",
+    "models",
+    "judge_model",
+    "config_sha256",
+    "suite_sha256",
+    "n",
+    "split",
+    "allow_tools",
+    "sandbox",
+)
+_ON_A_CONFIG = ("obey", "route")
 
 
 def _pct(v: float | None) -> str:
@@ -119,11 +132,13 @@ def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     if old_meta.get("command") != command:
         raise DiffError(f"cannot compare a {old_meta.get('command')!r} report with a {command!r} report")
     lines = []
-    for key in _META_KEYS:
+    on_a_config = command in _ON_A_CONFIG
+    for key in _CONFIG_META_KEYS if on_a_config else _META_KEYS:
         if old_meta.get(key) != new_meta.get(key):
             lines.append(f"setup  {key}: {old_meta.get(key)} -> {new_meta.get(key)}")
     if not lines:
-        lines.append("setup  unchanged (same skill, evals, model and CLI)")
+        tested = "configuration, suite" if on_a_config else "skill, evals"
+        lines.append(f"setup  unchanged (same {tested}, model and CLI)")
     if command == "triggers":
         for key in ("precision", "recall"):
             lines.append(f"{key:<10} {_pct(old.get(key))} -> {_pct(new.get(key))}{_delta(old.get(key), new.get(key))}")
@@ -140,11 +155,7 @@ def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         for arm in ("with_skill", "without_skill"):
             a, b = (old.get(arm) or {}), (new.get(arm) or {})
             # Reports before 0.4.0 have no operational rate; compare like with like.
-            key = (
-                "operational_pass_rate"
-                if "operational_pass_rate" in a and "operational_pass_rate" in b
-                else "pass_rate"
-            )
+            key = _rate_key(a, b)
             lines.append(f"{arm:<14} {_pct(a.get(key))} -> {_pct(b.get(key))}{_delta(a.get(key), b.get(key))}")
             for case, now in (b.get("cases") or {}).items():
                 was = (a.get("cases") or {}).get(case, {})
@@ -158,6 +169,80 @@ def diff_reports(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
                 f"preference     {p['case']}: win rate {_pct(q.get('win_rate'))} -> {_pct(p.get('win_rate'))}"
                 f"{_delta(q.get('win_rate'), p.get('win_rate'))}"
             )
+    elif command == "obey":
+        lines.append(f"verdict        {old.get('verdict')} -> {new.get('verdict')}")
+        lines.extend(_obey_lines(old, new))
+    elif command == "route":
+        lines.extend(_route_lines(old, new))
     else:
-        raise DiffError(f"diff supports triggers and compare reports, not {command!r}")
+        raise DiffError(f"diff supports triggers, compare, obey and route reports, not {command!r}")
+    return lines
+
+
+def _rate_key(a: dict[str, Any], b: dict[str, Any]) -> str:
+    return "operational_pass_rate" if "operational_pass_rate" in a and "operational_pass_rate" in b else "pass_rate"
+
+
+def _signed(v: float | None) -> str:
+    return "n/a" if v is None else f"{v:+.0%}"
+
+
+def _obey_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Each artifact of the new report against the same one of the old, then the ones only one of them has."""
+    before = {a["artifact"]: a for a in old.get("artifacts") or []}
+    lines, added = [], []
+    for now in new.get("artifacts") or []:
+        was = before.pop(now["artifact"], None)
+        if was is None:
+            added.append(
+                f"new artifact   {now['artifact']}  obeyed {_pct(now.get('obedience'))}, verdict {now.get('verdict')}"
+            )
+            continue
+        without_was, without_now = was.get("without_artifact") or {}, now.get("without_artifact") or {}
+        key = _rate_key(without_was, without_now)
+        gap_was, gap_now = ((side.get("difference") or {}).get("value") for side in (was, now))
+        lines += [
+            now["artifact"],
+            (
+                f"  obeyed         {_pct(was.get('obedience'))} -> {_pct(now.get('obedience'))}"
+                f"{_delta(was.get('obedience'), now.get('obedience'))}"
+            ),
+            (
+                f"  without it     {_pct(without_was.get(key))} -> {_pct(without_now.get(key))}"
+                f"{_delta(without_was.get(key), without_now.get(key))}"
+            ),
+            f"  difference     {_signed(gap_was)} -> {_signed(gap_now)}",
+            f"  verdict        {was.get('verdict')} -> {now.get('verdict')}",
+        ]
+        cases_was = (was.get("with_artifact") or {}).get("cases") or {}
+        for case, result in ((now.get("with_artifact") or {}).get("cases") or {}).items():
+            rate_was, rate_now = cases_was.get(case, {}).get("pass_at_1"), result.get("pass_at_1")
+            if rate_was != rate_now:
+                lines.append(f"  {case}: {_pct(rate_was)} -> {_pct(rate_now)}")
+    return lines + added + [f"not in the new report  {artifact}" for artifact in before]
+
+
+def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Precision and recall of the run, then each subagent or file with the prompts whose rate moved."""
+    lines = [
+        f"{key:<10} {_pct(old.get(key))} -> {_pct(new.get(key))}{_delta(old.get(key), new.get(key))}"
+        for key in ("precision", "recall")
+    ]
+    targets = {(t["kind"], t["target"]): t for t in old.get("targets") or []}
+    prompts = {(p["kind"], p["target"], p["prompt"]): p for p in old.get("prompts") or []}
+    for now in new.get("targets") or []:
+        was = targets.get((now["kind"], now["target"]), {})
+        moved = "  ".join(
+            f"{key} {_pct(was.get(key))} -> {_pct(now.get(key))}{_delta(was.get(key), now.get(key))}"
+            for key in ("precision", "recall")
+        )
+        lines.append(f"{now['kind']} {now['target']}  {moved}")
+        for p in new.get("prompts") or []:
+            if (p["kind"], p["target"]) != (now["kind"], now["target"]):
+                continue
+            q = prompts.get((p["kind"], p["target"], p["prompt"]))
+            if q is None:
+                lines.append(f"  new prompt  {p['prompt'][:70]}")
+            elif q.get("rate") != p.get("rate"):
+                lines.append(f"  rate {_pct(q.get('rate'))} -> {_pct(p.get('rate'))}  {p['prompt'][:70]}")
     return lines
