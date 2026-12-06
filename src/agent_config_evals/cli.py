@@ -19,6 +19,8 @@ from . import __version__
 from .agent_config import load_agent_config
 from .checks import ClaudeJudge, ClaudePairJudge
 from .config_lint import config_summary, lint_config
+from .draft import DEFAULT_CASES, DraftError, draft_lines, run_draft
+from .draft import failed as draft_failed
 from .evals import (
     CalibrationReport,
     CompareReport,
@@ -776,6 +778,28 @@ def cmd_report(args: argparse.Namespace) -> int:
     return EXIT_INVALID if failed(suites, items, args.min_score) else EXIT_OK
 
 
+def cmd_draft(args: argparse.Namespace) -> int:
+    if args.cases < 1:
+        print("error: --cases must be at least 1", file=sys.stderr)
+        return EXIT_USAGE
+    config = load_agent_config(Path(args.config))
+    proposer_config = _config(args)
+    proposer_config.no_tools = True
+    suite = Path(args.suite)
+    try:
+        drafts = run_draft(config, suite, ClaudeProposer(ClaudeRunner(proposer_config)), args.artifact, args.cases)
+    except DraftError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print("\n".join(draft_lines(drafts)))
+    if any(draft.drafted for draft in drafts):
+        print(
+            "next: read the drafted cases, since each one says what a model read in the file, then run "
+            f"`agent-config-evals validate {suite} --config {args.config}` and `obey`"
+        )
+    return EXIT_INVALID if draft_failed(drafts) else EXIT_OK
+
+
 def load_labels(path: Path) -> list[LabeledAnswer]:
     """A YAML list of {rubric, answer, human: pass|fail, note?}."""
     try:
@@ -1022,6 +1046,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("draft", help="write a first suite for a configuration, one item at a time")
+    p.add_argument("suite", help="directory the cases and routing.yaml are written to; existing files are kept")
+    p.add_argument(
+        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
+    )
+    p.add_argument(
+        "--artifact",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="draft only for this item, such as CLAUDE.md or .claude/rules/git.md; repeat for more",
+    )
+    p.add_argument("--cases", type=int, default=DEFAULT_CASES, help=f"cases per item (default: {DEFAULT_CASES})")
+    # The drafter makes one call per item and writes no report, so it takes no --jobs and no --out.
+    p.add_argument("--model", help="model alias or id passed to claude")
+    p.add_argument("--timeout", type=float, default=300.0, help="seconds per item (default: 300)")
+    p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
+    p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
+    p.set_defaults(func=cmd_draft, allow_tools=[])
 
     p = sub.add_parser("calibrate", help="measure how often the rubric judge agrees with human grades")
     p.add_argument("labels", help="YAML list of {rubric, answer, human: pass|fail}")

@@ -245,7 +245,9 @@ def test_a_measured_item_under_min_score_fails_the_report(tmp_path: Path, capsys
     )
 
     assert (passing, failing) == (0, 1)
-    assert "   67  agent  helper  reached 67  BELOW 70\n" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "   67  agent  helper  reached 67  BELOW 70\n" in out
+    assert "actions: 1 improve\n  improve  agent  helper  score 67 is under 70\n" in out
     failure = ElementTree.fromstring(junit.read_text()).find("testsuite[@name='items']/testcase/failure")
     assert failure is not None and failure.get("message") == "score 67 is under 70"
     assert '<tr class="below" ' in (tmp_path / "r.html").read_text()
@@ -323,3 +325,17 @@ def test_config_alone_lists_its_items_as_not_measured(tmp_path: Path, capsys: py
 def test_no_path_and_no_config_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["report"]) == 2
     assert capsys.readouterr().err == "error: give report paths, --config, or both\n"
+
+
+def test_the_lint_findings_of_the_configuration_reach_the_scorecard(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = config_dir(tmp_path / "cfg")
+    (config / "AGENTS.md").write_text("Also read this.\n")
+
+    code = main(["report", "--config", str(config)])
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "    -  memory AGENTS.md  not measured, lint 0\n" in out
+    assert "  improve  memory AGENTS.md  lint: error agents-md-ignored\n" in out
