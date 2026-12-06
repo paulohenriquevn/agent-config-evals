@@ -364,7 +364,8 @@ OPTIMIZE_KEYS = {
 def test_optimize_report_keys(weak_skill: Skill) -> None:
     from .test_report_schema import key_paths
 
-    data = _search(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner()).to_dict()
+    # Three runs per prompt, so the verdict on the test set is the one of the interval.
+    data = _search(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner(), n=3).to_dict()
     # The nested trigger reports have their own contract in test_report_schema.
     nested = ("candidates[].dev.", "test.original.report.", "test.winner.report.")
     assert {k for k in key_paths(data) if not k.startswith(nested)} == OPTIMIZE_KEYS

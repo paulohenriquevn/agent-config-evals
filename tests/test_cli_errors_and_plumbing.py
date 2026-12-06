@@ -111,7 +111,7 @@ def test_calibrate_rejects_bad_labels(work: Path, capsys: pytest.CaptureFixture[
 def test_compare_exit_codes_on_stderr(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
     case = work / "demo" / "evals" / "cases" / "example" / "outcome.yaml"
     case.write_text('prompt: "Give me the demo code."\nchecks:\n  - not_contains: "ZEBRA"\n')
-    code, _, stderr = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "2"))
+    code, _, stderr = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "3"))
     assert (code, stderr) == (4, "exit 4: verdict hurts\n")
     case.write_text('prompt: "crash the demo"\nchecks:\n  - contains: "ZEBRA"\n')
     code, stdout, stderr = run(capsys, *fake(work, "compare", str(work / "demo"), "-n", "1"))
@@ -460,12 +460,12 @@ def test_optimize_that_helps_exits_0_and_counts_test_looks(
     long_proposal = "Use when the user asks for a demo or mentions zebra codes, " + "in any wording " * 8
     monkeypatch.setenv("FAKE_CLAUDE_PROPOSAL", long_proposal)
     (work / "demo" / "evals" / "triggers.yaml").write_text(OPTIMIZE_HELPS)
-    argv = fake(work, "optimize", str(work / "demo"), "-n", "1", "--max-cost-usd", "1", "--iterations", "1")
+    argv = fake(work, "optimize", str(work / "demo"), "-n", "3", "--max-cost-usd", "1", "--iterations", "1")
     code, stdout, stderr = run(capsys, *argv, "--seed", "6")
     _, data = report(work / "runs", "optimize")
     lines = stdout.splitlines()
     assert (code, stderr, data["test"]["verdict"]) == (0, "", "helps")
-    assert lines[2] == f" *[1] dev 3/3  {long_proposal[:90]!r}"
+    assert lines[2] == f" *[1] dev 9/9  {long_proposal[:90]!r}"
     assert lines[-3] == f"cost ${data['spent_usd']:.4f}"
     assert (data["meta"]["seed"], data["meta"]["test_exposures_before"]) == (6, 0)
     _, _, stderr = run(capsys, *argv)
@@ -530,7 +530,7 @@ def test_optimize_whose_winner_is_worse_on_test_exits_4(work: Path, capsys: pyte
             '"show the demo"\n  should_trigger: true\n  split: test',
         )
     )
-    argv = fake(work, "optimize", str(work / "demo"), "-n", "1", "--max-cost-usd", "1", "--iterations", "1")
+    argv = fake(work, "optimize", str(work / "demo"), "-n", "3", "--max-cost-usd", "1", "--iterations", "1")
     code, _, stderr = run(capsys, *argv)
     _, data = report(work / "runs", "optimize")
     assert (code, stderr, data["test"]["verdict"]) == (4, "exit 4: hurts\n", "hurts")

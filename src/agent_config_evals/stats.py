@@ -146,6 +146,61 @@ def two_sided_p_value(replicates: Sequence[float]) -> float:
     return min(1.0, max(1, 2 * min(at_or_below, at_or_above)) / len(replicates))
 
 
+# With fewer runs per case than this, the bootstrap has nothing to resample inside a case and its interval is
+# too narrow: with one run and no effect it gave a verdict to 7% to 12% of the simulated suites of 6 to 10 cases.
+EXACT_UNDER = 3
+MIN_EXACT_CASES = 6  # 2 / 2**6 is the first share of sign flips under 5%
+_EXACT_UP_TO = 16  # cases whose 2**n sign flips are all counted; past it they are sampled
+
+
+def sign_flip_p_value(
+    differences: Sequence[float],
+    seed: int = 0,  # pragma: no mutate
+    draws: int = 20_000,  # pragma: no mutate
+) -> float:
+    """Exact two-sided paired sign-flip test: how many ways of swapping the arms of each case give a mean as far
+    from zero as the one seen. With no effect every swap is as likely as the data, so the share is the p-value.
+    """
+    if not differences:
+        raise ValueError("a sign-flip test needs at least one case")
+    moving = [abs(difference) for difference in differences if _no_hair(difference)]
+    observed = abs(sum(_no_hair(difference) for difference in differences))
+    reach = observed - 1e-9  # pragma: no mutate (a tolerance for sums of fractions)
+
+    def as_far(signs: int) -> bool:
+        return abs(sum(value if signs >> index & 1 else -value for index, value in enumerate(moving))) >= reach
+
+    if len(moving) <= _EXACT_UP_TO:
+        flips = 1 << len(moving)
+        return sum(as_far(signs) for signs in range(flips)) / flips
+    rng = random.Random(seed)
+    hits = sum(as_far(rng.getrandbits(len(moving))) for _ in range(draws))
+    # The data are one of the swaps, which keeps a sampled p-value above zero.
+    return (hits + 1) / (draws + 1)
+
+
+def needs_exact_test(cases: Paired) -> bool:
+    """True when a case has fewer than `EXACT_UNDER` runs in an arm."""
+    return any(min(len(with_runs), len(without_runs)) < EXACT_UNDER for with_runs, without_runs in cases)
+
+
+def paired_judgement(cases: Paired, observed: float, replicates: Sequence[float], seed: int = 0) -> tuple[str, float]:
+    """(verdict, p-value) of a paired comparison, before any adjustment for other comparisons.
+
+    From the bootstrap when every case has `EXACT_UNDER` runs or more in each arm. With fewer, from the
+    sign-flip test over the differences of the cases, which holds its error rate with any number of cases.
+    """
+    if not needs_exact_test(cases):
+        return verdict((observed, *percentile_interval(replicates, CONFIDENCE))), two_sided_p_value(replicates)
+    p_value = sign_flip_p_value(
+        [sum(with_runs) / len(with_runs) - sum(without_runs) / len(without_runs) for with_runs, without_runs in cases],
+        seed,
+    )
+    if p_value > ALPHA or observed == 0:
+        return "no clear difference", p_value
+    return ("helps" if observed > 0 else "hurts"), p_value
+
+
 def holm(p_values: Sequence[float]) -> list[float]:
     """Holm's step-down adjustment, in the order given: compare each result with the usual 5%.
 

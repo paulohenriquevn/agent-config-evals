@@ -364,7 +364,8 @@ def test_the_bootstrap_is_drawn_again_only_when_the_runs_or_the_seed_change(
         return float(len(draws)), [float(len(draws))]
 
     monkeypatch.setattr("agent_config_evals.evals.paired_bootstrap", bootstrap)
-    report = run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 2, seed=5)
+    # Three runs per case, so the verdict and the p-value are read from the replicates.
+    report = run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 3, seed=5)
 
     first = (report.interval(), report.p_value(), report.verdict, report.to_dict()["verdict"])
     report.seed = 6

@@ -21,7 +21,7 @@ from .evals import TriggerReport, TriggerResult, run_triggers
 from .lint import DESCRIPTION_MAX_CHARS
 from .runner import Runner
 from .spec import Skill, TriggerCase, _frontmatter_block, normalized_prompt, read_frontmatter_lenient
-from .stats import paired_bootstrap_diff_ci, verdict
+from .stats import paired_bootstrap, paired_bootstrap_diff_ci, paired_judgement
 
 Proposer = Callable[[str], tuple[str, float]]  # prompt -> (reply text, cost in USD)
 
@@ -122,19 +122,26 @@ class OptimizeResult:
     seed: int = 0
     n: int = 0
 
-    def interval(self) -> tuple[float, float, float] | None:
+    def _pairs(self) -> list[tuple[list[bool], list[bool]]] | None:
         if self.test_original is None or self.test_winner is None:
             return None
-        pairs = [
+        return [
             (correct_runs(w), correct_runs(o))
             for w, o in zip(self.test_winner.results, self.test_original.results, strict=True)
         ]
-        return paired_bootstrap_diff_ci(pairs, seed=self.seed)
+
+    def interval(self) -> tuple[float, float, float] | None:
+        pairs = self._pairs()
+        return None if pairs is None else paired_bootstrap_diff_ci(pairs, seed=self.seed)
 
     @property
     def verdict(self) -> str | None:
-        interval = self.interval()
-        return None if interval is None else verdict(interval)
+        """From the interval, or from the exact test when a prompt has fewer than three runs."""
+        pairs = self._pairs()
+        if pairs is None:
+            return None
+        observed, replicates = paired_bootstrap(pairs, seed=self.seed)
+        return paired_judgement(pairs, observed, replicates, self.seed)[0]
 
     @property
     def dev_all_errored(self) -> bool:

@@ -33,6 +33,31 @@ def test_each_artifact_gets_the_gain_its_cases_can_show() -> None:
     ]
 
 
+FEW_RUNS = (
+    "with fewer than 3 runs per case the verdict is from an exact test, which needs 6 cases or more; "
+    "the gains above were worked out for the interval and are a rough guide"
+)
+
+
+@pytest.mark.parametrize("runs", [1, 2])
+def test_with_one_or_two_runs_fewer_than_six_cases_show_nothing(runs: int) -> None:
+    lines = power_lines(cases(a=5, b=6), runs=runs, baseline=0.0, gain=0.9)
+
+    assert lines[0] == f"  a.md  5 case(s) x {runs} run(s): too few to show any gain"
+    assert lines[1] == "    a gain of 90% needs about 6 cases"
+    assert lines[2].startswith(f"  b.md  6 case(s) x {runs} run(s): shows a gain of ")
+    assert lines[3:] == [FEW_RUNS, ASSUMED.format(baseline="0%")]
+
+
+def test_with_three_runs_five_cases_are_judged_as_before() -> None:
+    lines = power_lines(cases(a=5), runs=3, baseline=0.0)
+
+    assert lines == [
+        f"  a.md  5 case(s) x 3 run(s): shows a gain of {detectable_difference(5, 3, 0.0):.0%} or more",
+        ASSUMED.format(baseline="0%"),
+    ]
+
+
 def test_a_gain_asked_for_is_answered_only_where_the_cases_fall_short() -> None:
     lines = power_lines(cases(a=40, b=1, c=3), runs=3, baseline=0.5, gain=0.3)
 
@@ -99,13 +124,13 @@ def suite_at(root: Path, **splits: str) -> Path:
 def test_power_reads_the_suite_and_runs_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     suite = suite_at(tmp_path / "suite", a="dev", b="dev", c="test")
 
-    code = main(["power", str(suite), "-n", "2", "--baseline", "0.2", "--gain", "0.25", "--split", "dev"])
+    code = main(["power", str(suite), "-n", "4", "--baseline", "0.2", "--gain", "0.25", "--split", "dev"])
 
     out, err = capsys.readouterr()
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        "  CLAUDE.md  2 case(s) x 2 run(s): shows a gain of 78% or more",
-        f"    a gain of 25% needs about {cases_for(0.25, 2, 0.2)} cases",
+        "  CLAUDE.md  2 case(s) x 4 run(s): shows a gain of 67% or more",
+        f"    a gain of 25% needs about {cases_for(0.25, 4, 0.2)} cases",
         ASSUMED.format(baseline="20%"),
     ]
 

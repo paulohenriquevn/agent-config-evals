@@ -79,12 +79,13 @@ def weak_skill(skill_dir: Path) -> Skill:
 
 def test_optimizer_keeps_a_better_description_and_checks_it_once_on_test(weak_skill: Skill) -> None:
     runner, proposer = KeywordRunner(), ScriptedProposer(reply(GOOD, "name the zebra status codes"))
-    result = _optimize(weak_skill, proposer, runner)
+    # Three runs per prompt: with fewer, the verdict on the test set is from the exact test and needs six prompts.
+    result = _optimize(weak_skill, proposer, runner, n=3)
 
     assert result.winner.description == GOOD
     assert [c.parent for c in result.candidates] == [None, 0]
     assert result.candidates[1].hypothesis == "name the zebra status codes"
-    assert (result.candidates[0].dev_correct, result.candidates[1].dev_correct) == (2, 6)
+    assert (result.candidates[0].dev_correct, result.candidates[1].dev_correct) == (3, 9)
     assert result.stop_reason == "dev all correct"
     assert result.verdict == "helps"
     test_prompts = {t.prompt for t in TEST}

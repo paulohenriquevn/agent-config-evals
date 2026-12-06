@@ -173,14 +173,14 @@ def test_cases_are_grouped_by_artifact_in_the_order_they_first_appear(config: Ag
         branch_case("c", ".claude/rules/style.md"),
     ]
 
-    report = run_obey(config, cases, FakeConfigRunner(), None, n=2)
+    report = run_obey(config, cases, FakeConfigRunner(), None, n=3)
 
     data = report.to_dict()
     assert [(a["artifact"], a["cases"], a["runs"]) for a in data["artifacts"]] == [
-        (".claude/rules/style.md", ["a", "c"], 4),
-        ("CLAUDE.md", ["b"], 2),
+        (".claude/rules/style.md", ["a", "c"], 6),
+        ("CLAUDE.md", ["b"], 3),
     ]
-    assert (data["n"], data["seed"], data["verdict"]) == (2, 0, "helps")
+    assert (data["n"], data["seed"], data["verdict"]) == (3, 0, "helps")
     assert data["cost_usd"] == 0.0
     assert set(data["artifacts"][0]) == {
         "artifact", "cases", "cost_usd", "difference", "fingerprints", "obedience", "obedience_ci95", "obeyed",
@@ -208,7 +208,7 @@ class WorseWithStyleRule(FakeConfigRunner):
 def test_the_overall_verdict_is_the_worst_one(config: AgentConfig) -> None:
     cases = [branch_case("memory", "CLAUDE.md"), branch_case("style", ".claude/rules/style.md")]
 
-    report = run_obey(config, cases, WorseWithStyleRule(), None, n=2)
+    report = run_obey(config, cases, WorseWithStyleRule(), None, n=3)
 
     assert [a["verdict"] for a in report.to_dict()["artifacts"]] == ["helps", "hurts"]
     assert report.verdict == "hurts"
@@ -223,7 +223,7 @@ def test_helps_and_inconclusive_together_are_inconclusive(config: AgentConfig) -
 
     cases = [branch_case("memory", "CLAUDE.md"), branch_case("style", ".claude/rules/style.md")]
 
-    report = run_obey(config, cases, Mixed(), None, n=2)
+    report = run_obey(config, cases, Mixed(), None, n=3)
 
     assert [a["verdict"] for a in report.to_dict()["artifacts"]] == ["helps", "no clear difference"]
     assert report.verdict == "no clear difference"
@@ -248,8 +248,8 @@ def test_a_verdict_alone_has_to_survive_the_other_artifacts_judged_with_it(tmp_p
     rules = [f".claude/rules/{name}.md" for name in ("a", "b", "c")]
     config = load_agent_config(write(tmp_path / "three", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
 
-    alone = run_obey(config, mostly_obeyed(rules[0]), ReversedCases(), None, n=1)
-    together = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=1)
+    alone = run_obey(config, mostly_obeyed(rules[0]), ReversedCases(), None, n=3)
+    together = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=3)
 
     (single,) = alone.to_dict()["artifacts"]
     assert (single["verdict"], single["difference"]["p_value_holm"]) == ("helps", None)
@@ -268,7 +268,7 @@ def test_a_verdict_alone_has_to_survive_the_other_artifacts_judged_with_it(tmp_p
 def test_obey_says_when_the_adjustment_took_a_verdict_back(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rules = [f".claude/rules/{name}.md" for name in ("a", "b", "c")]
     config = load_agent_config(write(tmp_path / "three", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
-    report = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=1)
+    report = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=3)
 
     print_obey(report)
 
@@ -302,7 +302,7 @@ def test_one_more_case_is_the_least_an_unclear_verdict_asks_for(config: AgentCon
 def test_two_clear_artifacts_stay_clear_together(config: AgentConfig) -> None:
     cases = [branch_case("memory", "CLAUDE.md"), branch_case("style", ".claude/rules/style.md")]
 
-    report = run_obey(config, cases, WorseWithStyleRule(), None, n=2)
+    report = run_obey(config, cases, WorseWithStyleRule(), None, n=3)
 
     differences = [artifact["difference"] for artifact in report.to_dict()["artifacts"]]
     assert [d["p_value_holm"] for d in differences] == [0.0002, 0.0002]
@@ -319,7 +319,12 @@ def test_an_unclear_difference_says_about_how_many_cases_would_settle_it(
     # Differences 1, 1 and -1: mean 1/3, spread 8/9. ((1.96 + 0.8416) * sqrt(8/9) / (1/3)) squared is 62.8.
     difference = report.to_dict()["artifacts"][0]["difference"]
     assert (difference["paired_cases"], difference["cases_needed"]) == (3, 63)
+    # One run per case, so the verdict is from the exact test: no swap of the arms brings the sum under 1.
     assert capsys.readouterr().out.splitlines()[1:] == [
+        (
+            "    fewer than 3 runs per case: the verdict is from an exact sign-flip test over 3 case(s), p = 1.0000; "
+            "the interval is too narrow to judge by"
+        ),
         "    about 63 cases like these would settle a difference of this size; it has 3",
         "verdict: no clear difference  cost $0.0000",
     ]
@@ -474,27 +479,27 @@ def stored(work: Path) -> tuple[Path, dict[str, Any]]:
 
 
 def test_obey_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code = main(obey(work, "-n", "2", "--allow-tools", "Bash", "--model", "haiku"))
+    code = main(obey(work, "-n", "3", "--allow-tools", "Bash", "--model", "haiku"))
 
     out, err = capsys.readouterr()
     path, data = stored(work)
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        "  CLAUDE.md  obeyed 100% (2/2)  without it 0% (0/2)  difference +100% [+100%, +100%]  verdict: helps",
-        "verdict: helps  cost $0.0400",
+        "  CLAUDE.md  obeyed 100% (3/3)  without it 0% (0/3)  difference +100% [+100%, +100%]  verdict: helps",
+        "verdict: helps  cost $0.0600",
         f"report: {path}",
     ]
     meta = data["meta"]
     assert (meta["command"], meta["claude_cli"], meta["models"]) == ("obey", "9.9.9 (Fake Claude)", ["fake-model"])
     assert meta["config_sha256"] == load_agent_config(work / "config").sha256()
     assert len(meta["suite_sha256"]) == 64
-    assert (meta["n"], meta["seed"], meta["split"], meta["sandbox"]) == (2, 0, "dev", True)
+    assert (meta["n"], meta["seed"], meta["split"], meta["sandbox"]) == (3, 0, "dev", True)
     assert (meta["judge_model"], meta["allow_tools"]) == ("haiku", ["Bash"])
     assert (data["config"], data["verdict"]) == (str(work / "config"), "helps")
     runs = data["artifacts"][0]["with_artifact"]["runs"]
     assert runs[0]["tool_calls"] == [{"name": "Bash", "input": {"command": "git switch -c feature-login"}}]
     log = [json.loads(line) for line in (work / "log.jsonl").read_text().splitlines()]
-    assert [entry["tree"] for entry in log] == [["CLAUDE.md"], ["CLAUDE.md"], [], []]
+    assert [entry["tree"] for entry in log] == [["CLAUDE.md"]] * 3 + [[]] * 3
     assert "--settings" in log[0]["argv"]
 
 
@@ -505,8 +510,12 @@ def test_obey_exits_3_when_the_rule_makes_no_difference(work: Path, capsys: pyte
 
     out, _ = capsys.readouterr()
     assert code == 3
-    assert out.splitlines()[:2] == [
+    assert out.splitlines()[:3] == [
         "  CLAUDE.md  obeyed 0% (0/1)  without it 0% (0/1)  difference +0% [+0%, +0%]  verdict: no clear difference",
+        (
+            "    fewer than 3 runs per case: the verdict is from an exact sign-flip test over 1 case(s), p = 1.0000; "
+            "the interval is too narrow to judge by"
+        ),
         "verdict: no clear difference  cost $0.0200",
     ]
 
@@ -734,3 +743,35 @@ def test_cases_that_cancel_out_get_no_estimate_of_cases(
     difference = report.to_dict()["artifacts"][0]["difference"]
     assert (difference["value"], difference["cases_needed"]) == (0.0, None)
     assert "would settle" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("cases", "expected", "p_value"), [(6, "helps", 2 / 64), (5, "no clear difference", 2 / 32)])
+def test_with_one_run_per_case_the_verdict_needs_six_cases_that_agree(
+    config: AgentConfig, capsys: pytest.CaptureFixture[str], cases: int, expected: str, p_value: float
+) -> None:
+    class ObeysOnlyWithTheFile(FakeConfigRunner):
+        def run_config(self, prompt: str, config: AgentConfig, without: str | None = None, *args: Any) -> RunRecord:
+            return bash("git switch -c x" if without is None else "git checkout -b x")
+
+    report = run_obey(config, [branch_case(str(index)) for index in range(cases)], ObeysOnlyWithTheFile(), None, n=1)
+    print_obey(report)
+
+    difference = report.to_dict()["artifacts"][0]["difference"]
+    assert (report.verdict, difference["p_value"], difference["test"]) == (
+        expected,
+        p_value,
+        "exact paired sign-flip over cases",
+    )
+    # The interval is [+100%, +100%] in both: it is not what decides.
+    assert (difference["ci95_low"], difference["ci95_high"]) == (1.0, 1.0)
+    assert capsys.readouterr().out.splitlines()[1] == (
+        f"    fewer than 3 runs per case: the verdict is from an exact sign-flip test over {cases} case(s), "
+        f"p = {p_value:.4f}; the interval is too narrow to judge by"
+    )
+    assert difference["cases_needed"] == (None if expected == "helps" else 6)
+
+
+def test_with_three_runs_per_case_the_report_names_the_interval_as_the_test(config: AgentConfig) -> None:
+    report = run_obey(config, [branch_case("a")], FakeConfigRunner(), None, n=3)
+
+    assert report.to_dict()["artifacts"][0]["difference"]["test"] == "bootstrap interval"

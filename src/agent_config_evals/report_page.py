@@ -651,6 +651,8 @@ def _method(min_rate: float, min_score: float | None, has_items: bool) -> str:
         f"<p>A prompt of <code>triggers</code> or <code>route</code> passes when at least {_percent(min_rate)} "
         "of its runs did what was expected. A skill or a file of <code>compare</code> or <code>obey</code> passes "
         "when the runs with it beat the runs without it and the 95% interval of the difference stays above zero. "
+        "With one or two runs per case the verdict is from an exact sign-flip test over the cases, and the "
+        "interval shown can be above zero while the file fails. "
         "When one <code>obey</code> run judged several files, the difference also has to survive Holm's "
         "adjustment across them, so a file can fail with an interval that is above zero. "
         "An error means no run could be graded, and a skipped check had no baseline to compare with.</p>\n"

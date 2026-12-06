@@ -78,7 +78,7 @@ from .spec import (
     validate_routing,
     validate_suite,
 )
-from .stats import ALPHA, POWER, cases_for, detectable_difference
+from .stats import ALPHA, EXACT_UNDER, MIN_EXACT_CASES, POWER, cases_for, detectable_difference
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
@@ -386,6 +386,7 @@ def print_compare(report: CompareReport) -> None:
     if interval:
         value, low, high = interval
         print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {report.verdict}")
+        _print_exact_test(report)
         _print_cases_needed(report)
     for p in report.pairwise:
         print(
@@ -393,6 +394,17 @@ def print_compare(report: CompareReport) -> None:
             f"{f', {p.errors} error(s)' if p.errors else ''}  win rate {_pct(p.win_rate)}"
         )
     print(f"cost ${report.cost_usd:.4f}")
+
+
+def _print_exact_test(report: CompareReport, indent: str = "") -> None:
+    """Say where the verdict came from when it is not the interval printed above it."""
+    if report.exact_test:
+        p_value = report.p_value()
+        assert p_value is not None, "a comparison with paired cases has a p-value"
+        print(
+            f"{indent}fewer than {EXACT_UNDER} runs per case: the verdict is from an exact sign-flip test over "
+            f"{len(report.paired())} case(s), p = {p_value:.4f}; the interval is too narrow to judge by"
+        )
 
 
 def _print_cases_needed(report: CompareReport, indent: str = "") -> None:
@@ -497,6 +509,7 @@ def print_obey(report: ObeyReport) -> None:
             f"  difference {value:+.0%} [{low:+.0%}, {high:+.0%}]  verdict: {artifact.verdict}"
             f"{f'  errors {errors}' if errors else ''}"
         )
+        _print_exact_test(artifact, indent="    ")
         _print_cases_needed(artifact, indent="    ")
         if artifact.adjusted_away:
             print(
@@ -560,12 +573,20 @@ def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: 
     """What `obey` could show about each artifact with these cases, before any run is paid for."""
     counts = Counter(case.artifact for case in cases if case.artifact is not None)
     lines = []
+    exact = runs < EXACT_UNDER
     for artifact, count in counts.items():
-        smallest = detectable_difference(count, runs, baseline)
+        # The exact test of few runs per case cannot give a verdict with fewer cases than this.
+        smallest = None if exact and count < MIN_EXACT_CASES else detectable_difference(count, runs, baseline)
         shows = "too few to show any gain" if smallest is None else f"shows a gain of {smallest:.0%} or more"
         lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
         if gain is not None and (smallest is None or smallest > gain):
-            lines.append(f"    a gain of {gain:.0%} needs about {cases_for(gain, runs, baseline)} cases")
+            needed = max(cases_for(gain, runs, baseline), MIN_EXACT_CASES if exact else 0)
+            lines.append(f"    a gain of {gain:.0%} needs about {needed} cases")
+    if exact:
+        lines.append(
+            f"with fewer than {EXACT_UNDER} runs per case the verdict is from an exact test, which needs "
+            f"{MIN_EXACT_CASES} cases or more; the gains above were worked out for the interval and are a rough guide"
+        )
     lines.append(
         f"assumed: without the file the agent passes {baseline:.0%} of the runs, and a gain counts as shown "
         f"when {POWER:.0%} of the experiments would end in a verdict"
