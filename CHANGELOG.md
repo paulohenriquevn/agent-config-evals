@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `report --baseline <paths>` compares the scorecard with the one of an earlier run: it prints the items that regressed or changed, exits 1 when an item that was `keep` is now `improve` or `remove`, adds `score_before` and `action_before` to the JUnit properties with a `failure` of type `regression`, and a `before` column to the page. (#80)
 - `power <suite>` says, with no model call, the smallest gain the cases of each artifact can show in `obey`, for the runs per case (`-n`) and the pass rate expected without the file (`--baseline`). `--gain` adds how many cases a gain of that size needs. (#78)
 - `obey` and `compare` say about how many cases would settle a difference that ended in `no clear difference`, in the terminal and as `cases_needed` under `difference`. The report also carries `paired_cases` and the bootstrap `p_value`. (#78)
 - `draft <suite> --config <dir>` writes a first suite for a configuration: cases for `obey` for each memory file, rule, subagent and skill, and prompts for `route` for each subagent. Every proposed case goes through the validation of a hand-written one, with a known good answer that must pass its checks and a known bad one that must fail them, and what does not pass is rejected with the reason. A second run skips the items already covered and replaces no file. (#76)

@@ -40,7 +40,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 968 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 993 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -559,6 +559,27 @@ The action is a reading of the numbers and inherits their limits. A verdict come
 A later report replaces what an earlier one said about the same dimension of the same item. `obey` and `route` record the sha256 of the configuration they ran, and `report` warns when two reports, or a report and `--config`, do not agree on it, because items with the same name would be shown as one.
 
 `report` reads `triggers`, `compare`, `obey` and `route` reports, and refuses a file without a `meta` block.
+
+### Against an earlier run
+
+`--baseline` names the reports of an earlier run, a file or a directory, and can be repeated. `report` builds the scorecard of both sides with the same rules and adds what changed:
+
+```bash
+agent-config-evals report runs/today --baseline runs/last-week --min-score 50
+```
+
+For a subagent whose recall in `route` fell from 100% to 20% between the two runs, the end of the output is:
+
+```
+actions: 1 improve
+  improve  agent  helper  score 33 is under 50
+baseline: 1 regressed
+  REGRESSED  agent  helper  score 100 -> 33  keep -> improve
+```
+
+An item regressed when it was `keep` in the baseline and is `improve` or `remove` now, and that fails the report with exit 1. Any other move, such as `retest` to `keep` or a score that went down while the action stayed, is listed as `changed` and does not fail it. An item the baseline did not have is `new`. The JUnit file gets `score_before` and `action_before` on each item and a `failure` of type `regression`, and the page gets a `before` column.
+
+`--min-score` and the lint of `--config` apply to both sides as they are today, so the comparison is about what the runs said. It holds two runs. A series over more runs is not kept anywhere yet.
 
 ## Safety and cost
 

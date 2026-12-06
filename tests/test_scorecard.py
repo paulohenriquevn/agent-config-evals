@@ -14,6 +14,7 @@ from agent_config_evals.lint import LintIssue
 from agent_config_evals.report import failed, read_report, to_junit
 from agent_config_evals.scorecard import (
     ACTIONS,
+    Change,
     Item,
     action_counts,
     action_lines,
@@ -21,6 +22,8 @@ from agent_config_evals.scorecard import (
     average_score,
     below,
     build_scorecard,
+    change_lines,
+    compare_scorecards,
     f1,
     item_key,
     scorecard_lines,
@@ -740,3 +743,83 @@ def test_a_report_with_a_verdict_carries_no_reason_for_a_retest() -> None:
     (item,) = build_scorecard([unclear_obey("helps", value=0.4, paired_cases=3, cases_needed=9)])
 
     assert item.unclear == "" and advise(item)[0] == "keep"
+
+
+# --- against a baseline ------------------------------------------------------------------------------
+
+
+def measured(name: str, followed: float, verdict: str = "helps", **more: Any) -> Item:
+    return Item("rule", name, {"followed": followed, "effect": followed}, verdict=verdict, **more)
+
+
+def test_each_item_is_set_next_to_what_the_baseline_said_about_it() -> None:
+    before = [measured("a", 80.0), measured("b", 90.0), measured("gone", 50.0)]
+    after = [measured("a", 40.0, "hurts"), measured("b", 90.0), Item("rule", "c", {})]
+
+    assert compare_scorecards(before, after) == [
+        Change("rule", "a", 80.0, 40.0, "keep", "remove"),
+        Change("rule", "b", 90.0, 90.0, "keep", "keep"),
+        Change("rule", "c", None, None, None, "measure"),
+    ]
+
+
+def test_an_item_of_another_kind_with_the_same_name_is_not_its_baseline() -> None:
+    (change,) = compare_scorecards([Item("skill", "a", {"followed": 10.0})], [measured("a", 80.0)])
+
+    assert (change.new, change.action_before, change.score_before) == (True, None, None)
+
+
+def test_the_line_of_the_score_is_applied_to_both_sides() -> None:
+    (change,) = compare_scorecards([measured("a", 80.0)], [measured("a", 60.0)], min_score=70)
+
+    assert (change.action_before, change.action_after, change.regressed) == ("keep", "improve", True)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "regressed", "changed"),
+    [
+        ("keep", "improve", True, True),
+        ("keep", "remove", True, True),
+        ("keep", "retest", False, True),
+        ("keep", "keep", False, False),
+        ("improve", "remove", False, True),
+        ("retest", "improve", False, True),
+        ("measure", "improve", False, True),
+        ("improve", "keep", False, True),
+        (None, "improve", False, False),
+        (None, "remove", False, False),
+    ],
+)
+def test_only_an_item_that_was_fine_and_no_longer_is_regressed(
+    before: str | None, after: str, regressed: bool, changed: bool
+) -> None:
+    change = Change("rule", "a", 70.0, 70.0, before, after)
+
+    assert (change.regressed, change.changed, change.new) == (regressed, changed, before is None)
+
+
+def test_a_score_that_prints_the_same_is_no_change() -> None:
+    assert not Change("rule", "a", 70.2, 70.4, "keep", "keep").changed
+    assert Change("rule", "a", 70.4, 70.6, "keep", "keep").changed
+    assert Change("rule", "a", None, 70.0, "measure", "measure").changed
+
+
+def test_the_lines_count_each_kind_of_change_and_name_the_items_that_moved() -> None:
+    changes = [
+        Change("rule", "a", 80.0, 40.0, "keep", "remove"),
+        Change("memory", "CLAUDE.md", None, 74.4, "measure", "keep"),
+        Change("rule", "b", 90.0, 90.0, "keep", "keep"),
+        Change("rule", "c", 50.0, 50.0, "retest", "retest"),
+        Change("skill", "new", None, None, None, "measure"),
+    ]
+
+    assert change_lines(changes) == [
+        "baseline: 1 regressed, 1 changed, 2 the same, 1 new",
+        "  REGRESSED  rule   a  score 80 -> 40  keep -> remove",
+        "  changed    memory CLAUDE.md  score - -> 74  measure -> keep",
+    ]
+
+
+def test_the_lines_leave_out_the_kinds_of_change_nobody_had() -> None:
+    assert change_lines([Change("rule", "b", 90.0, 90.0, "keep", "keep")]) == ["baseline: 1 the same"]
+    assert change_lines([]) == ["baseline: no items"]

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from .scorecard import Item, advise, average_score, below, number
+from .scorecard import Change, Item, advise, average_score, below, number
 
 REPORT_NAMES = ("triggers", "compare", "obey", "route")
 STATUSES = ("passed", "failed", "error", "skipped")
@@ -245,13 +245,20 @@ def total_counts(suites: Sequence[Suite]) -> Counter[str]:
     return counts
 
 
-def failed(suites: Sequence[Suite], items: Sequence[Item] = (), min_score: float | None = None) -> bool:
-    """A failure or an error fails the gate, and so does a measured item under `min_score`.
+def failed(
+    suites: Sequence[Suite],
+    items: Sequence[Item] = (),
+    min_score: float | None = None,
+    changes: Sequence[Change] = (),
+) -> bool:
+    """A failure or an error fails the gate, and so does a measured item under `min_score` or one that regressed.
 
     A skipped check had nothing to compare with, and an item no run measured has no score to judge.
     """
     counts = total_counts(suites)
-    return bool(counts["failed"] or counts["error"]) or any(below(item, min_score) for item in items)
+    if counts["failed"] or counts["error"] or any(change.regressed for change in changes):
+        return True
+    return any(below(item, min_score) for item in items)
 
 
 def _count_text(counts: Counter[str]) -> str:
@@ -302,13 +309,15 @@ def _meta_text(value: Any) -> str:
     return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
 
 
-def _item_status(item: Item, min_score: float | None) -> str:
+def _item_status(item: Item, min_score: float | None, change: Change | None = None) -> str:
+    if change is not None and change.regressed:
+        return "failed"
     if not item.measured:
         return "skipped"
     return "failed" if below(item, min_score) else "passed"
 
 
-def _item_properties(item: Item, min_score: float | None) -> dict[str, str]:
+def _item_properties(item: Item, min_score: float | None, change: Change | None = None) -> dict[str, str]:
     properties = {} if item.score is None else {"score": f"{item.score:.1f}"}
     properties.update({name: f"{value:.1f}" for name, value in item.dimensions.items()})
     if item.issues:
@@ -316,12 +325,22 @@ def _item_properties(item: Item, min_score: float | None) -> dict[str, str]:
     if item.context_chars is not None:
         properties["context_chars"] = str(item.context_chars)
     properties["action"], properties["action_reason"] = advise(item, min_score)
+    if change is not None and change.action_before is not None:
+        properties["action_before"] = change.action_before
+        if change.score_before is not None:
+            properties["score_before"] = f"{change.score_before:.1f}"
     return properties
 
 
-def _add_items(root: ElementTree.Element, items: Sequence[Item], min_score: float | None) -> None:
-    """The scorecard as one more testsuite: an item not measured is skipped, one under `min_score` fails."""
-    statuses = Counter(_item_status(item, min_score) for item in items)
+def _add_items(
+    root: ElementTree.Element, items: Sequence[Item], min_score: float | None, changes: Sequence[Change] = ()
+) -> None:
+    """The scorecard as one more testsuite: an item not measured is skipped, one under `min_score` fails.
+
+    With `changes`, an item that regressed against the baseline fails too.
+    """
+    against = {(change.kind, change.name): change for change in changes}
+    statuses = Counter(_item_status(item, min_score, against.get((item.kind, item.name))) for item in items)
     element = ElementTree.SubElement(root, "testsuite", {"name": "items", **_count_attributes(statuses)})
     average = average_score(items)
     summary = {"measured": str(sum(item.measured for item in items)), "items": str(len(items))}
@@ -330,21 +349,33 @@ def _add_items(root: ElementTree.Element, items: Sequence[Item], min_score: floa
     _add_properties(element, summary)
     for item in items:
         case = ElementTree.SubElement(element, "testcase", classname=f"items.{item.kind}", name=_xml(item.name))
-        _add_properties(case, _item_properties(item, min_score))
-        status = _item_status(item, min_score)
+        change = against.get((item.kind, item.name))
+        _add_properties(case, _item_properties(item, min_score, change))
+        status = _item_status(item, min_score, change)
         if status == "skipped":
             ElementTree.SubElement(case, "skipped", message="not measured: no report says anything about this item")
+        elif change is not None and change.regressed:
+            message = f"was {change.action_before} in the baseline and is {change.action_after} now"
+            ElementTree.SubElement(case, "failure", message=message, type="regression")
         elif status == "failed":
             message = f"score {number(item.score)} is under {number(min_score)}"
             ElementTree.SubElement(case, "failure", message=message, type="score")
 
 
-def to_junit(suites: Sequence[Suite], items: Sequence[Item] = (), min_score: float | None = None) -> str:
+def to_junit(
+    suites: Sequence[Suite],
+    items: Sequence[Item] = (),
+    min_score: float | None = None,
+    changes: Sequence[Change] = (),
+) -> str:
     """JUnit XML, the format CI servers read: one testsuite per report, one testcase per check.
 
     With `items`, a last testsuite named `items` carries the scorecard.
     """
-    counts = total_counts(suites) + Counter(_item_status(item, min_score) for item in items)
+    against = {(change.kind, change.name): change for change in changes}
+    counts = total_counts(suites) + Counter(
+        _item_status(item, min_score, against.get((item.kind, item.name))) for item in items
+    )
     root = ElementTree.Element("testsuites", {"name": "agent-config-evals", **_count_attributes(counts)})
     for suite in suites:
         attributes = {"name": _xml(f"{suite.command}: {suite.subject}"), **_count_attributes(suite.counts())}
@@ -367,6 +398,6 @@ def to_junit(suites: Sequence[Suite], items: Sequence[Item] = (), min_score: flo
             elif check.status == "error":
                 outcome.set("type", "infrastructure")
     if items:
-        _add_items(root, items, min_score)
+        _add_items(root, items, min_score, changes)
     ElementTree.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ElementTree.tostring(root, encoding="unicode") + "\n"

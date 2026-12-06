@@ -298,3 +298,69 @@ def action_lines(items: Sequence[Item], min_score: float | None = None) -> list[
         if action in ("remove", "improve", "retest"):
             lines.append(f"  {action:<7}  {item.kind:<6} {item.name}  {reason}")
     return lines
+
+
+# An item that was fine and now is not. Any other move is a change to read, not a reason to fail.
+REGRESSIONS = frozenset({("keep", "improve"), ("keep", "remove")})
+
+
+@dataclass(frozen=True)
+class Change:
+    """One item of the scorecard next to what an earlier scorecard said about it."""
+
+    kind: str
+    name: str
+    score_before: float | None
+    score_after: float | None
+    action_before: str | None  # None when the earlier scorecard did not have the item
+    action_after: str
+
+    @property
+    def new(self) -> bool:
+        return self.action_before is None
+
+    @property
+    def regressed(self) -> bool:
+        return (self.action_before, self.action_after) in REGRESSIONS
+
+    @property
+    def changed(self) -> bool:
+        """The action moved, or the score as it is printed did."""
+        scores = number(self.score_before) != number(self.score_after)
+        return not self.new and (self.action_before != self.action_after or scores)
+
+
+def compare_scorecards(before: Sequence[Item], after: Sequence[Item], min_score: float | None = None) -> list[Change]:
+    """A change for each item of `after`, in its order. An item only `before` had is gone and is not listed."""
+    earlier = {(item.kind, item.name): item for item in before}
+    changes = []
+    for item in after:
+        was = earlier.get((item.kind, item.name))
+        changes.append(
+            Change(
+                item.kind,
+                item.name,
+                None if was is None else was.score,
+                item.score,
+                None if was is None else advise(was, min_score)[0],
+                advise(item, min_score)[0],
+            )
+        )
+    return changes
+
+
+def change_lines(changes: Sequence[Change]) -> list[str]:
+    """The count of each kind of change, then one line per item that regressed or changed."""
+    regressed = [change for change in changes if change.regressed]
+    moved = [change for change in changes if change.changed and not change.regressed]
+    new = sum(change.new for change in changes)
+    same = len(changes) - len(regressed) - len(moved) - new
+    counts = [(len(regressed), "regressed"), (len(moved), "changed"), (same, "the same"), (new, "new")]
+    lines = [f"baseline: {', '.join(f'{count} {label}' for count, label in counts if count) or 'no items'}"]
+    for label, group in (("REGRESSED", regressed), ("changed  ", moved)):
+        for change in group:
+            lines.append(
+                f"  {label}  {change.kind:<6} {change.name}  score {number(change.score_before)} -> "
+                f"{number(change.score_after)}  {change.action_before} -> {change.action_after}"
+            )
+    return lines

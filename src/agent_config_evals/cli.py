@@ -46,7 +46,15 @@ from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_line
 from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .scorecard import action_lines, build_scorecard, scorecard_lines, scorecard_warnings
+from .scorecard import (
+    Change,
+    action_lines,
+    build_scorecard,
+    change_lines,
+    compare_scorecards,
+    scorecard_lines,
+    scorecard_warnings,
+)
 from .spec import (
     CASE_FILE,
     ROUTING_FILE,
@@ -803,16 +811,25 @@ def cmd_report(args: argparse.Namespace) -> int:
     except ReportError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    items = build_scorecard(suites, config, lint_config(config) if config is not None else ())
+    lint_issues = lint_config(config) if config is not None else ()
+    items = build_scorecard(suites, config, lint_issues)
+    changes: list[Change] = []
+    if args.baseline:
+        try:
+            earlier = collect([Path(p) for p in args.baseline], args.min_rate, args.latest)
+        except ReportError as exc:
+            print(f"error: baseline: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        # The lint of today's configuration on both sides: the baseline is about what the runs said then.
+        changes = compare_scorecards(build_scorecard(earlier, config, lint_issues), items, args.min_score)
     warnings = scorecard_warnings(suites, config)
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    print(
-        "\n".join(summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score))
-    )
+    lines = summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score)
+    print("\n".join(lines + (change_lines(changes) if args.baseline else [])))
     pages = (
-        ("junit", args.junit, to_junit(suites, items, args.min_score)),
-        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate)),
+        ("junit", args.junit, to_junit(suites, items, args.min_score, changes)),
+        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate, changes)),
     )
     for label, target, text in pages:
         if target is None:
@@ -821,7 +838,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
         print(f"{label}: {path}")
-    return EXIT_INVALID if failed(suites, items, args.min_score) else EXIT_OK
+    return EXIT_INVALID if failed(suites, items, args.min_score, changes) else EXIT_OK
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
@@ -1105,6 +1122,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="the configuration the reports measured: lists every item of it, measured or not, with its lint result",
     )
     p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
+    p.add_argument(
+        "--baseline",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="reports of an earlier run, a file or a directory: shows what changed per item and fails when an "
+        "item that was `keep` is now `improve` or `remove` (repeatable)",
+    )
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("draft", help="write a first suite for a configuration, one item at a time")
