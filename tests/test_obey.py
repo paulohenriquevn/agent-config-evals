@@ -259,6 +259,8 @@ def test_a_verdict_alone_has_to_survive_the_other_artifacts_judged_with_it(tmp_p
         assert artifact["difference"]["ci95_low"] > 0
         assert artifact["difference"]["p_value_holm"] == pytest.approx(3 * artifact["difference"]["p_value"])
         assert artifact["verdict"] == "no clear difference"
+        # The estimate from these 8 cases is 7, and an unclear verdict never asks for fewer than one more.
+        assert artifact["difference"]["cases_needed"] == 9
     assert (together.verdict, obey_exit_code(together)) == ("no clear difference", 3)
 
 

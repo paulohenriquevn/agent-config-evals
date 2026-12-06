@@ -198,4 +198,5 @@ def test_compare_says_about_how_many_cases_would_settle_an_unclear_difference(
     # Differences 1 and 0: mean 0.5, spread 0.25, no noise inside. ((1.96 + 0.8416) * 0.5 / 0.5) squared is 7.85.
     difference = report.to_dict()["difference"]
     assert (difference["cases_needed"], difference["paired_cases"], difference["p_value_holm"]) == (8, 2, None)
-    assert "about 8 cases like these would settle a difference of this size; it has 2\n" in capsys.readouterr().out
+    lines = capsys.readouterr().out.splitlines()
+    assert "about 8 cases like these would settle a difference of this size; it has 2" in lines

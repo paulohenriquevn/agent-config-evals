@@ -335,7 +335,9 @@ def test_regrade_accepts_an_arm_with_no_runs_and_keeps_the_arm_name() -> None:
 
 
 def test_compare_with_no_cases_has_no_interval(skill: Skill) -> None:
-    assert run_compare(skill, [], _texts("x", "y"), None, 1).interval() is None
+    report = run_compare(skill, [], _texts("x", "y"), None, 1)
+
+    assert (report.interval(), report.p_value(), report.cases_needed()) == (None, None, None)
 
 
 def test_compare_interval_uses_the_report_seed(skill: Skill, monkeypatch: pytest.MonkeyPatch) -> None:

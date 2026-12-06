@@ -157,7 +157,7 @@ def test_the_p_value_doubles_the_share_of_replicates_on_the_other_side_of_zero(
 
 
 def test_a_p_value_needs_replicates() -> None:
-    with pytest.raises(ValueError, match="at least one replicate"):
+    with pytest.raises(ValueError, match=r"^a p-value needs at least one replicate$"):
         two_sided_p_value([])
 
 
@@ -188,6 +188,7 @@ def test_an_interval_that_excludes_zero_has_a_p_value_of_5_percent_or_less() -> 
         ([0.01, 0.04, 0.03], [0.03, 0.06, 0.06]),
         ([0.04, 0.01], [0.04, 0.02]),
         ([0.5, 0.9], [1.0, 1.0]),
+        ([0.6, 0.9], [1.0, 1.0]),
         ([0.03, 0.03, 0.03], [0.09, 0.09, 0.09]),
     ],
 )
@@ -228,7 +229,7 @@ def test_more_power_asks_for_a_larger_difference_and_the_default_is_80_percent()
 def test_the_detectable_difference_refuses_what_it_cannot_compute(
     cases: int, runs: int, baseline: float, power: float
 ) -> None:
-    with pytest.raises(ValueError, match="needs at least one case and one run"):
+    with pytest.raises(ValueError, match=r"^needs at least one case and one run, a baseline in \[0, 1\) and a power"):
         detectable_difference(cases, runs, baseline, power)
 
 
@@ -278,6 +279,12 @@ def test_the_cases_needed_come_from_the_spread_between_cases_and_inside_them() -
     assert cases_needed([settled, coin], power=0.5) == 6
 
 
+def test_the_noise_inside_every_case_counts() -> None:
+    # Both differences are 0.5, so nothing between the cases; each has 0.125 of noise inside.
+    # (1.96 * sqrt(0.125) / 0.5) squared is 1.92. Counting only the last case would give 0.96.
+    assert cases_needed([([True, False], [False, False]), ([True, True], [True, False])]) == 2
+
+
 def test_no_number_of_cases_settles_a_difference_of_zero_and_none_is_needed_without_noise() -> None:
     assert cases_needed([([True, True], [True, True])]) is None
     assert cases_needed([([True], [False]), ([False], [True])]) is None
@@ -285,7 +292,7 @@ def test_no_number_of_cases_settles_a_difference_of_zero_and_none_is_needed_with
 
 
 def test_the_cases_needed_refuse_a_case_missing_an_arm() -> None:
-    with pytest.raises(ValueError, match="at least one result in each arm"):
+    with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
         cases_needed([([True], [])])
-    with pytest.raises(ValueError, match="at least one result in each arm"):
+    with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
         cases_needed([])

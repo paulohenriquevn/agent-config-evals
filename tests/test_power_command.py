@@ -70,12 +70,13 @@ def test_the_cases_for_a_gain_are_one_at_least_and_fewer_with_less_power() -> No
         (0.2, 3, 1.0, 0.8),
         (0.2, 3, -0.1, 0.8),
         (0.2, 3, 0.5, 1.0),
+        (0.2, 3, 0.5, 0.0),
     ],
 )
 def test_the_cases_for_a_gain_refuse_what_cannot_be_computed(
     gain: float, runs: int, baseline: float, power: float
 ) -> None:
-    with pytest.raises(ValueError, match="needs at least one run"):
+    with pytest.raises(ValueError, match=r"^needs at least one run, a baseline in \[0, 1\), a gain it leaves room"):
         cases_for(gain, runs, baseline, power)
 
 
