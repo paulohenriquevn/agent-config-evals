@@ -223,6 +223,14 @@ def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
                 LintIssue("error", "skill-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
             )
             continue
+        directory = seen_at.split("/")[-2]
+        if name != directory:
+            # Reports name a skill by its frontmatter and the configuration by its directory: they have to agree.
+            issues.append(
+                LintIssue(
+                    "error", "skill-name", f"{seen_at}: name {name} must match the directory {directory}", (seen_at,)
+                )
+            )
         if yaml_error is not None:
             issues.append(
                 LintIssue(
