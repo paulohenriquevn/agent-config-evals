@@ -158,7 +158,7 @@ def build_scorecard(
     """Every item a report measured, and with `config` every item of the configuration, measured or not.
 
     A later report replaces what an earlier one said about the same dimension of the same item. `issues` are
-    the findings of `lint_config` on `config`; skills get no lint dimension, since that check does not read them.
+    the findings of `lint_config` on `config`, and every item of the configuration gets a lint dimension from them.
     """
     agents = {seen_at: name for name, seen_at in config.agents()} if config is not None else {}
     dimensions: dict[tuple[str, str], dict[str, float]] = {}
@@ -175,8 +175,7 @@ def build_scorecard(
             if key[0] == "skill" and f".claude/skills/{key[1]}/SKILL.md" not in artifacts:
                 continue
             dimensions.setdefault(key, {})
-            if key[0] != "skill":
-                findings.setdefault(key, [])
+            findings.setdefault(key, [])
         for issue in issues:
             for file in issue.files:
                 findings.setdefault(item_key(file, agents), []).append(issue)

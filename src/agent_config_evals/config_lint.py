@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from .agent_config import AgentConfig
-from .lint import DEFAULT_OVERLAP, LintIssue, shared_terms, similarity
+from .lint import DEFAULT_OVERLAP, DESCRIPTION_MAX_CHARS, LintIssue, shared_terms, similarity
 from .spec import SpecError, read_frontmatter_lenient
 
-RULES, AGENTS = ".claude/rules/", ".claude/agents/"
+RULES, AGENTS, SKILLS = ".claude/rules/", ".claude/agents/", ".claude/skills/"
 CLAUDE_MEMORY = ("CLAUDE.md", ".claude/CLAUDE.md")
 
 
@@ -204,10 +204,75 @@ def _agent_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
     return issues
 
 
+def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
+    """What `lint <skill dirs>` says about a set of skills, for the skills of a configuration."""
+    issues = []
+    skills: list[tuple[str, str, str]] = []
+    defined_in: dict[str, str] = {}
+    for source, seen_at in config.files:
+        if not seen_at.startswith(SKILLS) or not _is_skill(seen_at):
+            continue
+        data, yaml_error, missing_frontmatter = _frontmatter(source)
+        if missing_frontmatter is not None:
+            issues.append(LintIssue("error", "skill-frontmatter", f"{seen_at}: {missing_frontmatter}", (seen_at,)))
+            continue
+        name, description = _text(data.get("name")), _text(data.get("description"))
+        missing = [key for key, value in (("name", name), ("description", description)) if not value]
+        if missing:
+            issues.append(
+                LintIssue("error", "skill-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
+            )
+            continue
+        if yaml_error is not None:
+            issues.append(
+                LintIssue(
+                    "warning",
+                    "skill-frontmatter-yaml",
+                    f"{seen_at}: Claude Code reads it, strict YAML parsers do not ({yaml_error}); quote the value",
+                    (seen_at,),
+                )
+            )
+        if len(description) > DESCRIPTION_MAX_CHARS:
+            issues.append(
+                LintIssue(
+                    "error",
+                    "skill-description-length",
+                    f"{name}: {len(description)} chars, limit {DESCRIPTION_MAX_CHARS}",
+                    (seen_at,),
+                )
+            )
+        if name in defined_in:
+            issues.append(
+                LintIssue(
+                    "error",
+                    "duplicate-skill",
+                    f"{name}: defined in {defined_in[name]} and {seen_at}",
+                    (defined_in[name], seen_at),
+                )
+            )
+            continue
+        defined_in[name] = seen_at
+        skills.append((name, description, seen_at))
+    for i, (name, description, seen_at) in enumerate(skills):
+        for other, other_description, other_seen_at in skills[i + 1 :]:
+            score = similarity(description, other_description)
+            if score >= overlap:
+                shared = ", ".join(shared_terms(description, other_description))
+                issues.append(
+                    LintIssue(
+                        "warning",
+                        "skill-overlap",
+                        f"{name} ~ {other}: similarity {score:.2f}; shared: {shared}",
+                        (seen_at, other_seen_at),
+                    )
+                )
+    return issues
+
+
 def lint_config(
     config: AgentConfig, budget: int | None = None, overlap: float = DEFAULT_OVERLAP, repo: Path | None = None
 ) -> list[LintIssue]:
-    """Every problem found, in a fixed order: budget, memory files, rules, subagents."""
+    """Every problem found, in a fixed order: budget, memory files, rules, subagents, skills."""
     issues = []
     total = sum(chars for _, _, chars in always_loaded(config))
     if budget is not None and total > budget:
@@ -225,7 +290,7 @@ def lint_config(
                 ("AGENTS.md",),
             )
         )
-    return issues + _rule_issues(config, repo) + _agent_issues(config, overlap)
+    return issues + _rule_issues(config, repo) + _agent_issues(config, overlap) + _skill_issues(config, overlap)
 
 
 def config_summary(config: AgentConfig, budget: int | None) -> str:

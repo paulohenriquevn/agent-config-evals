@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- `lint --config` reads the skills of the configuration: `skill-frontmatter` for a `SKILL.md` without a name or a description, `skill-frontmatter-yaml` when only Claude Code can read it, `skill-description-length` over 1,024 characters, `duplicate-skill`, and `skill-overlap` for two descriptions that would compete. In `report --config`, a skill now has the `lint` dimension, as the other items do. A configuration whose skills have a problem can fail a `lint --config` that passed before. (#81)
 - `obey` on a suite with more than one artifact applies Holm's adjustment across them: a `helps` or `hurts` whose adjusted p-value is above 5% becomes `no clear difference`. The adjusted value is `p_value_holm` under `difference`. A suite with one artifact is judged as before. (#78)
 - `report` gives a `retest` the reason the runs showed: the same pass rate in both arms, or a difference that is not clear and about how many cases would settle it. Reports written before this version keep the old reason. (#78)
 
