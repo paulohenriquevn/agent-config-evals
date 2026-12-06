@@ -6,6 +6,7 @@
 - A pairwise judge prefers the answer that contains ZEBRA, and calls a tie otherwise; it replies with no JSON
   when the criterion mentions "unreadable".
 - The description proposer proposes $FAKE_CLAUDE_PROPOSAL, or a fixed description that mentions zebra.
+- The suite drafter replies with $FAKE_CLAUDE_DRAFT, or with one case about a git branch and two routing prompts.
 - An agent run with the skill `demo` installed calls it when the prompt mentions "demo", or mentions "zebra"
   and the installed description does too, and answers ZEBRA-OK; otherwise the answer is plain.
 - An agent run with the skill `helper` installed calls it when the prompt mentions "table".
@@ -32,6 +33,21 @@ import sys
 from pathlib import Path
 
 PROPOSED = "Use when the user asks for a demo or mentions zebra codes."
+DRAFTED = {
+    "cases": [
+        {
+            "name": "branch with switch",
+            "prompt": "Create a branch called feature-login and tell me the current branch.",
+            "checks": [{"command": "git switch"}, {"contains": "feature-login"}],
+            "known_good": "The current branch is feature-login.",
+            "known_bad": ["I could not create the branch."],
+        }
+    ],
+    "routing": [
+        {"prompt": "What is the zebra-77 status code?", "expected": True},
+        {"prompt": "What does HTTP 404 mean?", "expected": False},
+    ],
+}
 
 
 def between(text: str, tag: str) -> str:
@@ -81,6 +97,8 @@ def main(argv: list[str]) -> int:
     elif "<criterion>" in prompt:
         a, b = "ZEBRA" in between(prompt, "answer_a"), "ZEBRA" in between(prompt, "answer_b")
         answer = json.dumps({"winner": "A" if a and not b else "B" if b and not a else "tie", "reason": "ZEBRA"})
+    elif prompt.startswith("You write evals for one file"):
+        answer = os.environ.get("FAKE_CLAUDE_DRAFT") or json.dumps(DRAFTED)
     elif prompt.startswith("You improve the description"):
         proposal = os.environ.get("FAKE_CLAUDE_PROPOSAL", PROPOSED)
         answer = json.dumps({"description": proposal, "hypothesis": "name the zebra codes"})

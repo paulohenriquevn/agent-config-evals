@@ -38,7 +38,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 831 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 877 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -341,6 +341,35 @@ It also reports files that sit in the configuration without taking effect:
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
+
+### Start from a drafted suite
+
+Writing the first cases by hand is the step people skip. `draft` reads each memory file, rule, subagent and skill of a configuration and writes a first suite for it:
+
+```bash
+uv run agent-config-evals draft my-suite --config examples/zebra-routing/config --model haiku --cases 2
+```
+
+```
+drafted  CLAUDE.md: 1 case(s), 1 rejected
+    wrote cases/claude-retry-status-codes-short/outcome.yaml
+    rejected case 1 (k8s-probe-difference-short): known_bad[0]: passes every check, so the case cannot fail this answer
+drafted  .claude/rules/python.md: 2 case(s)
+    wrote cases/python-slugify-inner-helper-hints/outcome.yaml
+    wrote cases/python-lru-cache-init-hints/outcome.yaml
+drafted  .claude/agents/zebra-reporter.md: 2 case(s), 4 routing prompt(s)
+    wrote cases/zebra-reporter-zebra-77-code-and-meaning/outcome.yaml
+    wrote cases/zebra-reporter-zebra-77-health-check-answer/outcome.yaml
+5 case(s) and 4 routing prompt(s) written, proposer cost $0.0062
+```
+
+That is the output of one run on 2026-12-06 with Claude Haiku. Another run writes other cases.
+
+It makes one model call per item. For a subagent it also writes prompts for `route`: some that should reach it and some that should not. Nothing the model writes is kept without the validation a hand-written case goes through. Each case needs a known good answer that passes its checks and a known bad one that fails them, and a case that does not is rejected with the reason, as the first one above was. A draft uses neither `rubric` nor `file_regex` checks, because the first needs a judge and the second a fixture.
+
+A second run skips the items the suite already covers, and no file is replaced. `--artifact CLAUDE.md` drafts for one item, also when it is covered. The command exits with 1 when an item that was asked for got no case.
+
+A drafted case says what a model read in the file, so read the cases before you believe a result. Routing prompts are written for subagents only: a rule with `paths` needs files in `<suite>/files` for a prompt to reach it, and the draft does not write them. Skills get cases for `obey`, and their trigger prompts for `triggers` are still written by hand.
 
 ## Check the judge against people
 
