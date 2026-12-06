@@ -18,14 +18,15 @@ from .runner import ConfigRunner, Runner
 from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
 from .stats import (
     ALPHA,
+    CONFIDENCE,
     Paired,
     cases_needed,
     cohen_kappa,
     holm,
     paired_bootstrap,
-    paired_bootstrap_diff_ci,
     pass_at_k,
     pass_hat_k,
+    percentile_interval,
     rate,
     two_sided_p_value,
     verdict,
@@ -307,6 +308,8 @@ class CompareReport:
     case_fingerprints: dict[str, dict[str, str | None]] = field(default_factory=dict)
     # Set when this comparison is one of several read together: its p-value after Holm's adjustment.
     p_value_holm: float | None = None
+    # The last bootstrap and the runs it was drawn from: a report is asked for its interval many times.
+    _drawn: tuple[Any, tuple[float, list[float]]] | None = field(default=None, repr=False, compare=False)
 
     def paired(self) -> Paired:
         """Paired by case, over every admitted run: an error or timeout is a failure of its arm."""
@@ -315,13 +318,26 @@ class CompareReport:
         with_runs, without_runs = self.with_skill.admitted_by_case(), self.without_skill.admitted_by_case()
         return [(with_runs[name], without_runs[name]) for name in with_runs if without_runs.get(name)]
 
-    def interval(self) -> tuple[float, float, float] | None:
+    def _bootstrap(self) -> tuple[float, list[float]] | None:
+        """The difference and its replicates, drawn again only when the runs or the seed changed."""
         cases = self.paired()
-        return paired_bootstrap_diff_ci(cases, seed=self.seed) if cases else None
+        if not cases:
+            return None
+        key = (self.seed, [(list(with_runs), list(without_runs)) for with_runs, without_runs in cases])
+        if self._drawn is None or self._drawn[0] != key:
+            self._drawn = (key, paired_bootstrap(cases, seed=self.seed))
+        return self._drawn[1]
+
+    def interval(self) -> tuple[float, float, float] | None:
+        drawn = self._bootstrap()
+        if drawn is None:
+            return None
+        low, high = percentile_interval(drawn[1], CONFIDENCE)
+        return drawn[0], low, high
 
     def p_value(self) -> float | None:
-        cases = self.paired()
-        return two_sided_p_value(paired_bootstrap(cases, seed=self.seed)[1]) if cases else None
+        drawn = self._bootstrap()
+        return None if drawn is None else two_sided_p_value(drawn[1])
 
     @property
     def verdict(self) -> str:

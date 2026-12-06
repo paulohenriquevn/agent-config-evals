@@ -10,6 +10,7 @@ from statistics import NormalDist
 Z95 = 1.959963984540054
 POWER = 0.8
 ALPHA = 0.05
+CONFIDENCE = 1 - ALPHA
 
 
 def rate(successes: int, total: int) -> float | None:
@@ -119,7 +120,7 @@ def paired_bootstrap_diff_ci(
     cases: Paired,
     seed: int = 0,  # pragma: no mutate
     iterations: int = 10_000,  # pragma: no mutate
-    confidence: float = 0.95,
+    confidence: float = CONFIDENCE,
 ) -> tuple[float, float, float]:
     """The difference of `paired_bootstrap` and its percentile interval."""
     observed, diffs = paired_bootstrap(cases, seed, iterations)
