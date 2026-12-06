@@ -26,7 +26,6 @@ from .scorecard import item_key
 from .spec import (
     CASE_FILE,
     ROUTING_FILE,
-    SpecError,
     case_files,
     normalized_prompt,
     validate_routing,
@@ -245,8 +244,14 @@ def _load_routing(suite: Path) -> list[Any]:
     path = suite / ROUTING_FILE
     if not path.is_file():
         return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
-    return data if isinstance(data, list) else []
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
+    except yaml.YAMLError:
+        data = None
+    if not isinstance(data, list):
+        # Adding prompts would replace whatever the file holds, and a draft never replaces a file.
+        raise DraftError(f"{path} is not a list of prompts; fix it or remove it")
+    return data
 
 
 def _draft_routing(suite: Path, target: Target, proposed: Any, config: AgentConfig, draft: ItemDraft) -> None:
@@ -309,12 +314,9 @@ def run_draft(
     if suite.exists() and not suite.is_dir():
         raise DraftError(f"{suite} is not a directory")
     selected = _select(targets(config), artifacts)
-    try:
-        already = covered(suite)
-        agents_routed = routed(suite)
-        prompts = _existing_prompts(suite)
-    except SpecError as exc:
-        raise DraftError(str(exc)) from exc
+    already = covered(suite)
+    agents_routed = routed(suite)
+    prompts = _existing_prompts(suite)
     drafts = []
     for target in selected:
         draft = ItemDraft(target.artifact, target.kind)

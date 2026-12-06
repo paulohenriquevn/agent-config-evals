@@ -23,6 +23,7 @@ from agent_config_evals.draft import (
     covered,
     draft_lines,
     failed,
+    routed,
     run_draft,
     slug,
     targets,
@@ -128,6 +129,7 @@ def test_the_prompt_carries_the_file_and_asks_for_routing_only_for_a_subagent(tm
         ("Branch with Switch!", "branch-with-switch"),
         ("--a__b--", "a-b"),
         ("x" * 60, "x" * 48),
+        ("!" + "x" * 60, "x" * 48),
         ("ab " + "c" * 44 + " d", "ab-" + "c" * 44),
     ],
 )
@@ -210,13 +212,13 @@ def test_a_case_that_fails_validation_is_rejected_with_the_reason(tmp_path: Path
 
 def test_a_case_without_a_name_is_numbered_and_two_with_one_name_do_not_collide(tmp_path: Path) -> None:
     config, suite = config_at(tmp_path / "cfg", {"CLAUDE.md": "Use git switch.\n"}), tmp_path / "suite"
-    proposed = [case(name=None, prompt="One."), case("same", "Two."), case("same", "Three."), case("same", "Four.")]
+    proposed = [case("same", "Two."), case(name=None, prompt="One."), case("same", "Three."), case("same", "Four.")]
 
     (draft,) = run_draft(config, suite, Replies({"cases": proposed}))
 
     assert draft.written == [
-        "cases/claude-case-1/outcome.yaml",
         "cases/claude-same/outcome.yaml",
+        "cases/claude-case-2/outcome.yaml",
         "cases/claude-same-2/outcome.yaml",
         "cases/claude-same-3/outcome.yaml",
     ]
@@ -233,6 +235,44 @@ def test_a_prompt_the_suite_already_has_is_rejected(tmp_path: Path) -> None:
     assert draft.rejected == ["case 2 (b): prompt: the suite already has a case with this prompt"]
     assert again.rejected == ["case 1 (c): prompt: the suite already has a case with this prompt"]
     assert (again.drafted, failed([again])) == (False, True)
+
+
+def test_a_written_case_keeps_the_order_of_its_fields_its_accents_and_its_long_lines(tmp_path: Path) -> None:
+    config, suite = config_at(tmp_path / "cfg", {"CLAUDE.md": "Use git switch.\n"}), tmp_path / "suite"
+    prompt = "Crie a ação que troca de branch e explique em uma frase curta o que o comando faz no repositório."
+
+    run_draft(config, suite, Replies({"cases": [case("a", prompt)]}))
+
+    text = (suite / "cases" / "claude-a" / "outcome.yaml").read_text(encoding="utf-8")
+    assert list(read(suite / "cases" / "claude-a" / "outcome.yaml")) == [
+        "prompt",
+        "artifact",
+        "checks",
+        "known_good",
+        "known_bad",
+    ]
+    assert f"prompt: {prompt}\n" in text
+
+
+def test_a_case_file_that_cannot_be_read_does_not_hide_the_prompts_after_it(tmp_path: Path) -> None:
+    config, suite = config_at(tmp_path / "cfg", {"CLAUDE.md": "Use git switch.\n"}), tmp_path / "suite"
+    for name, text in (("a-bad", "{"), ("b-no-prompt", "artifact: x\n"), ("c-ok", "prompt: Do it.\n")):
+        (suite / "cases" / name).mkdir(parents=True)
+        (suite / "cases" / name / "outcome.yaml").write_text(text)
+    proposed = [case("a", "do it."), case("b", "None"), case("c", "XXXX")]
+
+    (draft,) = run_draft(config, suite, Replies({"cases": proposed}), ["CLAUDE.md"])
+
+    assert draft.rejected == ["case 1 (a): prompt: the suite already has a case with this prompt"]
+    assert len(draft.written) == 2
+
+
+def test_a_check_that_is_an_empty_mapping_rejects_the_case(tmp_path: Path) -> None:
+    config = config_at(tmp_path / "cfg", {"CLAUDE.md": "Use git switch.\n"})
+
+    (draft,) = run_draft(config, tmp_path / "suite", Replies({"cases": [case(checks=[{}])]}))
+
+    assert (draft.written, len(draft.rejected)) == ([], 1)
 
 
 # --- routing for a subagent --------------------------------------------------------------------------
@@ -267,6 +307,7 @@ def test_routing_prompts_of_a_subagent_are_added_to_the_ones_already_there(tmp_p
         ([ROUTING[0]], "routing: needs a prompt expected to reach the subagent and one expected not to"),
         ([ROUTING[1]], "routing: needs a prompt expected to reach the subagent and one expected not to"),
         ([*ROUTING, "text"], "routing prompt 3: needs a prompt and expected true or false"),
+        (["text", *ROUTING], "routing prompt 1: needs a prompt and expected true or false"),
         ([*ROUTING, {"prompt": "x", "expected": "yes"}], "routing prompt 3: needs a prompt and expected true or false"),
         ([*ROUTING, {"prompt": " ", "expected": True}], "routing prompt 3: needs a prompt and expected true or false"),
         ([*ROUTING, {"prompt": 7, "expected": True}], "routing prompt 3: needs a prompt and expected true or false"),
@@ -306,6 +347,38 @@ def test_a_routing_prompt_the_file_already_has_is_not_added_twice(tmp_path: Path
         "routing prompt 3: routing.yaml already has this prompt",
     ]
     assert [entry["prompt"] for entry in read(suite / "routing.yaml")][2:] == ["New one?", "Reach it."]
+
+
+def test_routing_is_written_readable_into_a_suite_that_does_not_exist_yet(tmp_path: Path) -> None:
+    config, suite = agent_config(tmp_path / "cfg"), tmp_path / "not" / "there" / "suite"
+    prompt = "Qual é a situação do pedido zebra-77 e quando ele foi atualizado pela última vez?"
+    routing = [{"prompt": prompt, "expected": True}, ROUTING[1]]
+
+    (draft,) = run_draft(config, suite, Replies({"routing": routing}), [".claude/agents/reporter.md"])
+
+    text = (suite / "routing.yaml").read_text(encoding="utf-8")
+    assert draft.routing == 2 and text.startswith(f"- prompt: {prompt}\n  agent: zebra-reporter\n  expected: true\n")
+
+
+@pytest.mark.parametrize("text", ["prompt: p\nagent: zebra-reporter\n", "- [unclosed\n", "just text\n"])
+def test_a_routing_file_that_is_no_list_stops_the_draft_before_any_call(tmp_path: Path, text: str) -> None:
+    config, suite, proposer = agent_config(tmp_path / "cfg"), tmp_path / "suite", Replies({"routing": ROUTING})
+    suite.mkdir()
+    (suite / "routing.yaml").write_text(text)
+
+    with pytest.raises(DraftError, match=r"routing.yaml is not a list of prompts; fix it or remove it$"):
+        run_draft(config, suite, proposer)
+
+    assert proposer.prompts == [] and (suite / "routing.yaml").read_text() == text
+
+
+def test_routing_entries_that_name_no_subagent_cover_none(tmp_path: Path) -> None:
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "routing.yaml").write_text(yaml.safe_dump(["text", {"prompt": "p"}, {"prompt": "q", "agent": "x"}]))
+
+    assert routed(suite) == {"x"}
+    assert routed(tmp_path / "missing") == set()
 
 
 def test_a_subagent_with_routing_prompts_and_no_case_counts_as_covered(tmp_path: Path) -> None:
@@ -359,12 +432,14 @@ def test_an_item_the_suite_covers_is_skipped_unless_it_is_named(tmp_path: Path) 
     assert failed([memory, rule]) is False
 
 
-def test_an_empty_file_is_skipped_without_a_call(tmp_path: Path) -> None:
-    config, proposer = config_at(tmp_path / "cfg", {"CLAUDE.md": " \n"}), Replies({"cases": [case()]})
+def test_an_empty_file_is_skipped_without_a_call_and_the_next_item_goes_on(tmp_path: Path) -> None:
+    files = {"CLAUDE.md": " \n", ".claude/rules/git.md": "Use git switch.\n"}
+    config, proposer = config_at(tmp_path / "cfg", files), Replies({"cases": [case()]})
 
-    (draft,) = run_draft(config, tmp_path / "suite", proposer)
+    draft, rule = run_draft(config, tmp_path / "suite", proposer)
 
-    assert (draft.skipped, proposer.prompts, failed([draft])) == ("the file is empty", [], False)
+    assert (draft.skipped, len(proposer.prompts), failed([draft])) == ("the file is empty", 1, False)
+    assert rule.written == ["cases/git-branch/outcome.yaml"]
 
 
 def test_a_long_file_is_cut_and_the_draft_says_so(tmp_path: Path) -> None:
@@ -535,8 +610,12 @@ def test_draft_exits_1_when_an_item_got_nothing_and_2_on_a_bad_request(
     no_cases = main(["draft", str(tmp_path / "c"), *common, "--cases", "0"])
     _, cases_err = capsys.readouterr()
     no_config = main(["draft", str(tmp_path / "d"), "--config", str(tmp_path / "missing")])
+    monkeypatch.delenv("FAKE_CLAUDE_DRAFT")
+    one_case = main(["draft", str(tmp_path / "e"), *common, "--cases", "1"])
+    calls = [json.loads(line)["argv"] for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
 
     assert (nothing, unknown, no_cases, no_config) == (1, 2, 2, 1)
     assert out.startswith("FAILED   CLAUDE.md: the reply is not a JSON object: ") and "next:" not in out
     assert unknown_err == "error: nope.md is not an item of the configuration; it has CLAUDE.md\n"
     assert cases_err == "error: --cases must be at least 1\n"
+    assert one_case == 0 and "Write 1 cases." in " ".join(calls[-1])

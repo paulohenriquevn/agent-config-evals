@@ -19,7 +19,7 @@ from html import escape
 
 from . import __version__
 from .report import DEFAULT_MIN_RATE, STATUSES, Check, Suite, total_counts
-from .scorecard import ACTIONS, DIMENSIONS, Item, action_counts, advise, average_score, below, number
+from .scorecard import ACTIONS, DIMENSIONS, Change, Item, action_counts, advise, average_score, below, number
 
 # More runs than this and a row of dots stops being countable at a glance, so the row becomes a bar.
 MAX_DOTS = 24
@@ -164,6 +164,7 @@ h2 span { font-weight: 400; color: var(--muted); }
 .act.retest, .act.measure { color: var(--ink-2); }
 .kv .act { margin-right: 10px; }
 .why { color: var(--ink-2); min-width: 24ch; }
+.before { color: var(--ink-2); white-space: nowrap; }
 .empty { color: var(--muted); padding: 8px 0; }
 .notice {
   margin-bottom: 8px; padding: 4px 10px; border-left: 3px solid var(--warn); background: var(--warn-wash);
@@ -306,15 +307,21 @@ def _status(status: str, count: int | None = None) -> str:
     return f'<span class="st {status}">{label}</span>'
 
 
-def _result(counts: Counter[str], items: Sequence[Item], min_score: float | None) -> str:
+def _result(
+    counts: Counter[str], items: Sequence[Item], min_score: float | None, changes: Sequence[Change] = ()
+) -> str:
     """The word in front of the headline. It says FAIL exactly when `report` exits with 1."""
-    if counts["failed"] or counts["error"] or any(below(item, min_score) for item in items):
+    regressed = any(change.regressed for change in changes)
+    if counts["failed"] or counts["error"] or regressed or any(below(item, min_score) for item in items):
         return _status("failed")
     return _status("passed") if sum(counts.values()) else '<span class="st skipped">NO CHECKS</span>'
 
 
-def _headline(counts: Counter[str], items: Sequence[Item], min_score: float | None) -> str:
+def _headline(
+    counts: Counter[str], items: Sequence[Item], min_score: float | None, changes: Sequence[Change] = ()
+) -> str:
     total = sum(counts.values())
+    regressed = sum(change.regressed for change in changes)
     not_passed = counts["failed"] + counts["error"]
     under = sum(below(item, min_score) for item in items)
     parts = []
@@ -322,6 +329,8 @@ def _headline(counts: Counter[str], items: Sequence[Item], min_score: float | No
         parts.append(f"{not_passed} of {total} checks did not pass")
     if under:
         parts.append(f"{under} {'item is' if under == 1 else 'items are'} under {number(min_score)}")
+    if regressed:
+        parts.append(f"{regressed} {'item' if regressed == 1 else 'items'} regressed against the baseline")
     if parts:
         return " and ".join(parts) + "."
     return "Every check passed." if total else "No check was run yet."
@@ -438,8 +447,19 @@ def _dimension_cell(item: Item, name: str) -> str:
     return f'<td class="num">{number(value)}{_track(value / 100, title)}</td>'
 
 
-def _item_row(index: int, item: Item, min_score: float | None) -> str:
+def _before_cell(change: Change) -> str:
+    """What the baseline said about the item: its score and its action then, marked when the item regressed."""
+    if change.new:
+        return '<td class="before none">new</td>'
+    mark = '<span class="flag">regressed</span>' if change.regressed else ""
+    return f'<td class="before">{number(change.score_before)} {change.action_before}{mark}</td>'
+
+
+def _item_row(index: int, item: Item, min_score: float | None, change: Change | None = None) -> str:
     state = _item_state(item, min_score)
+    if change is not None and change.regressed:
+        state = "below"
+    before = "" if change is None else _before_cell(change)
     if item.score is None:
         score = '<td class="num score none">-</td>'
     else:
@@ -461,7 +481,7 @@ def _item_row(index: int, item: Item, min_score: float | None) -> str:
         f'data-search="{escape(f"{item.kind} {item.name} {action}".lower())}" data-score="{_sortable(item.score)}"'
         f'{sortable} data-context="{chars}" data-action="{ACTIONS.index(action)}">'
         f'<td class="kind">{item.kind}</td><td class="name">{name}</td>'
-        f'{score}{cells}{context}<td><span class="act {action}">{action}</span></td>'
+        f'{score}{cells}{context}{before}<td><span class="act {action}">{action}</span></td>'
         f'<td class="why">{escape(reason)}</td></tr>'
     )
 
@@ -472,7 +492,10 @@ def _column(key: str, label: str, note: str = "", numeric: bool = False) -> str:
     return f'<th scope="col" data-key="{key}"{kind}{title}><button type="button">{label}</button></th>'
 
 
-def _items_block(items: Sequence[Item], min_score: float | None, warnings: Sequence[str]) -> str:
+def _items_block(
+    items: Sequence[Item], min_score: float | None, warnings: Sequence[str], changes: Sequence[Change] = ()
+) -> str:
+    against = {(change.kind, change.name): change for change in changes}
     states = Counter(_item_state(item, min_score) for item in items)
     filters = [("all", f"all {len(items)}"), ("measured", f"measured {states['measured'] + states['below']}")]
     if min_score is not None:
@@ -489,10 +512,14 @@ def _items_block(items: Sequence[Item], min_score: float | None, warnings: Seque
         + _column("score", "score", "The plain mean of the dimensions the item has", True)
         + "".join(_column(name, name, _DIMENSION_NOTES[name], True) for name in DIMENSIONS)
         + _column("context", "context", "Characters it puts in the context of every session", True)
+        + ('<th scope="col" title="Its score and action in the baseline">before</th>' if changes else "")
         + _column("action", "action", "What the numbers of the row say to do with the item")
         + '<th scope="col">why</th>'
     )
-    rows = "\n".join(_item_row(index, item, min_score) for index, item in enumerate(items))
+    rows = "\n".join(
+        _item_row(index, item, min_score, against.get((item.kind, item.name)) if changes else None)
+        for index, item in enumerate(items)
+    )
     notices = "".join(f'<p class="notice">warning: {escape(text)}</p>\n' for text in warnings)
     return (
         '<section id="items">\n'
@@ -638,13 +665,16 @@ def to_html(
     min_score: float | None = None,
     warnings: Sequence[str] = (),
     min_rate: float = DEFAULT_MIN_RATE,
+    changes: Sequence[Change] = (),
 ) -> str:
     """The page: the result in one line, the facts, the scorecard of `items` as a table, then every report.
+
+    With `changes`, each row also says what the baseline said about the item.
 
     One file with its style and script inline and nothing fetched, so it opens from a build artifact.
     """
     counts = total_counts(suites)
-    items_block = f"{_items_block(items, min_score, warnings)}\n" if items else ""
+    items_block = f"{_items_block(items, min_score, warnings, changes)}\n" if items else ""
     items_link = '<a href="#items">items</a>' if items else ""
     reports = "\n".join(_report(suite, min_rate) for suite in suites)
     none = '<p class="empty">no stored report was read</p>\n' if not suites else ""
@@ -660,7 +690,8 @@ def to_html(
         f'<nav>{items_link}<a href="#reports">reports</a><a href="#method">how to read this</a></nav>'
         '<button class="plain" id="theme" type="button" hidden>theme: auto</button>'
         "</header>\n"
-        f"<h1>{_result(counts, items, min_score)}<span>{_headline(counts, items, min_score)}</span></h1>\n"
+        f"<h1>{_result(counts, items, min_score, changes)}"
+        f"<span>{_headline(counts, items, min_score, changes)}</span></h1>\n"
         f"{_facts(suites, counts, items, min_score)}\n"
         f"{items_block}"
         '<section id="reports">\n'

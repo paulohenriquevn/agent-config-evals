@@ -335,16 +335,42 @@ def test_regrade_accepts_an_arm_with_no_runs_and_keeps_the_arm_name() -> None:
 
 
 def test_compare_with_no_cases_has_no_interval(skill: Skill) -> None:
-    assert run_compare(skill, [], _texts("x", "y"), None, 1).interval() is None
+    report = run_compare(skill, [], _texts("x", "y"), None, 1)
+
+    assert (report.interval(), report.p_value(), report.cases_needed()) == (None, None, None)
 
 
 def test_compare_interval_uses_the_report_seed(skill: Skill, monkeypatch: pytest.MonkeyPatch) -> None:
     seeds: list[object] = []
 
-    def bootstrap(cases: object, **kwargs: object) -> tuple[float, float, float]:
+    def bootstrap(cases: object, **kwargs: object) -> tuple[float, list[float]]:
         seeds.append(kwargs.get("seed", "not passed"))
-        return 0.0, 0.0, 0.0
+        return 0.0, [0.0]
 
-    monkeypatch.setattr("agent_config_evals.evals.paired_bootstrap_diff_ci", bootstrap)
-    run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 1, seed=5).interval()
+    monkeypatch.setattr("agent_config_evals.evals.paired_bootstrap", bootstrap)
+    report = run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 1, seed=5)
+
+    assert (report.interval(), report.p_value(), report.verdict) == ((0.0, 0.0, 0.0), 1.0, "no clear difference")
     assert seeds == [5]
+
+
+def test_the_bootstrap_is_drawn_again_only_when_the_runs_or_the_seed_change(
+    skill: Skill, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draws: list[object] = []
+
+    def bootstrap(cases: object, **kwargs: object) -> tuple[float, list[float]]:
+        draws.append(kwargs["seed"])
+        return float(len(draws)), [float(len(draws))]
+
+    monkeypatch.setattr("agent_config_evals.evals.paired_bootstrap", bootstrap)
+    report = run_compare(skill, [_case()], _texts("GOOD", "bad"), None, 2, seed=5)
+
+    first = (report.interval(), report.p_value(), report.verdict, report.to_dict()["verdict"])
+    report.seed = 6
+    second = report.interval()
+    report.with_skill.results.pop()
+    third = report.interval()
+
+    assert first == ((1.0, 1.0, 1.0), 1.0, "helps", "helps")
+    assert (second, third, draws) == ((2.0, 2.0, 2.0), (3.0, 3.0, 3.0), [5, 6, 6])

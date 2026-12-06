@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import inspect
+import random
 
 import pytest
 
 from agent_config_evals.stats import (
+    cases_needed,
     cohen_kappa,
+    detectable_difference,
+    holm,
+    paired_bootstrap,
     paired_bootstrap_diff_ci,
     pass_at_k,
     pass_hat_k,
     percentile_interval,
+    two_sided_p_value,
     verdict,
     wilson_interval,
 )
@@ -128,3 +134,165 @@ def test_paired_bootstrap_rejects_a_case_missing_an_arm() -> None:
         paired_bootstrap_diff_ci([([True], [])])
     with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
         paired_bootstrap_diff_ci([])
+
+
+# --- several comparisons at once ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("replicates", "expected"),
+    [
+        ([1.0, 1.0, 1.0, 1.0], 0.25),  # never on the other side: no smaller than one replicate in four
+        ([-1.0, 1.0, 1.0, 1.0], 0.5),
+        ([-1.0, -1.0, -1.0, 1.0], 0.5),
+        ([-1.0, -1.0, 1.0, 1.0], 1.0),
+        ([0.0, 0.0], 1.0),
+        ([-0.5] + [0.5] * 99, 0.02),
+    ],
+)
+def test_the_p_value_doubles_the_share_of_replicates_on_the_other_side_of_zero(
+    replicates: list[float], expected: float
+) -> None:
+    assert two_sided_p_value(replicates) == pytest.approx(expected)
+
+
+def test_a_p_value_needs_replicates() -> None:
+    with pytest.raises(ValueError, match=r"^a p-value needs at least one replicate$"):
+        two_sided_p_value([])
+
+
+def test_an_interval_that_excludes_zero_has_a_p_value_of_5_percent_or_less() -> None:
+    rng = random.Random(3)
+    told_apart = 0
+    for seed in range(60):
+        gain = rng.choice((0.0, 0.5, -0.5))
+        cases = [
+            ([rng.random() < 0.5 + gain / 2 for _ in range(3)], [rng.random() < 0.5 - gain / 2 for _ in range(3)])
+            for _ in range(6)
+        ]
+        _, low, high = paired_bootstrap_diff_ci(cases, seed=seed, iterations=400)
+        observed, replicates = paired_bootstrap(cases, seed=seed, iterations=400)
+        assert observed == pytest.approx(paired_bootstrap_diff_ci(cases, seed=seed, iterations=1)[0])
+        assert replicates == sorted(replicates) and len(replicates) == 400
+        if low > 0 or high < 0:
+            told_apart += 1
+            assert two_sided_p_value(replicates) <= 0.05, (seed, low, high)
+    assert told_apart >= 10
+
+
+@pytest.mark.parametrize(
+    ("p_values", "adjusted"),
+    [
+        ([], []),
+        ([0.02], [0.02]),
+        ([0.01, 0.04, 0.03], [0.03, 0.06, 0.06]),
+        ([0.04, 0.01], [0.04, 0.02]),
+        ([0.5, 0.9], [1.0, 1.0]),
+        ([0.6, 0.9], [1.0, 1.0]),
+        ([0.03, 0.03, 0.03], [0.09, 0.09, 0.09]),
+    ],
+)
+def test_holm_multiplies_the_smallest_by_the_count_and_never_lets_a_larger_one_fall_below(
+    p_values: list[float], adjusted: list[float]
+) -> None:
+    assert holm(p_values) == pytest.approx(adjusted)
+
+
+# --- how much a suite can show -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cases", "runs", "baseline", "expected"),
+    [
+        (10, 3, 0.4, 0.413),
+        (3, 3, 0.4, 0.596),
+        (20, 3, 0.4, 0.311),
+        (30, 1, 0.4, 0.413),
+        (10, 3, 0.0, 0.303),  # d = k^2 (1 - d) / 30 with k = 3.613
+        (1, 1, 0.5, None),
+        (2, 1, 0.9, None),
+    ],
+)
+def test_the_detectable_difference(cases: int, runs: int, baseline: float, expected: float | None) -> None:
+    assert detectable_difference(cases, runs, baseline) == (expected and pytest.approx(expected, abs=0.001))
+
+
+def test_more_power_asks_for_a_larger_difference_and_the_default_is_80_percent() -> None:
+    assert detectable_difference(10, 3, 0.4, power=0.8) == detectable_difference(10, 3, 0.4)
+    assert detectable_difference(10, 3, 0.4, power=0.95) == pytest.approx(0.476, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("cases", "runs", "baseline", "power"),
+    [(0, 3, 0.5, 0.8), (3, 0, 0.5, 0.8), (3, 3, 1.0, 0.8), (3, 3, -0.1, 0.8), (3, 3, 0.5, 1.0), (3, 3, 0.5, 0.0)],
+)
+def test_the_detectable_difference_refuses_what_it_cannot_compute(
+    cases: int, runs: int, baseline: float, power: float
+) -> None:
+    with pytest.raises(ValueError, match=r"^needs at least one case and one run, a baseline in \[0, 1\) and a power"):
+        detectable_difference(cases, runs, baseline, power)
+
+
+def _experiments(
+    cases: int, runs: int, baseline: float, gain: float, count: int, seed: int
+) -> list[tuple[float, float]]:
+    """The interval of `count` simulated experiments whose true difference is `gain`."""
+    rng = random.Random(seed)
+    intervals = []
+    for experiment in range(count):
+        data = [
+            ([rng.random() < baseline + gain for _ in range(runs)], [rng.random() < baseline for _ in range(runs)])
+            for _ in range(cases)
+        ]
+        _, low, high = paired_bootstrap_diff_ci(data, seed=experiment, iterations=400)
+        intervals.append((low, high))
+    return intervals
+
+
+def test_the_verdict_shows_the_detectable_difference_about_as_often_as_promised() -> None:
+    gain = detectable_difference(6, 3, 0.4)
+    assert gain is not None
+
+    intervals = _experiments(6, 3, 0.4, gain, count=150, seed=1)
+
+    shown = sum(low > 0 for low, _ in intervals) / len(intervals)
+    assert 0.7 <= shown <= 0.95, shown
+
+
+def test_the_interval_holds_the_truth_at_least_as_often_as_it_says() -> None:
+    nothing = _experiments(8, 3, 0.5, 0.0, count=150, seed=2)
+    something = _experiments(8, 3, 0.3, 0.3, count=150, seed=3)
+
+    false_verdicts = sum(low > 0 or high < 0 for low, high in nothing) / len(nothing)
+    covered = sum(low <= 0.3 <= high for low, high in something) / len(something)
+    assert false_verdicts <= 0.05, false_verdicts
+    assert covered >= 0.95, covered
+
+
+def test_the_cases_needed_come_from_the_spread_between_cases_and_inside_them() -> None:
+    settled, coin = ([True, True], [False, False]), ([True, False], [True, False])
+
+    # Differences 1 and 0: mean 0.5, spread between 0.25, noise inside 0.25 over 2 cases.
+    # (1.96 * sqrt(0.375) + 0.8416 * 0.5) / 0.5 = 3.242, squared 10.51.
+    assert cases_needed([settled, coin]) == 11
+    assert cases_needed([(settled[1], settled[0]), coin]) == 11
+    assert cases_needed([settled, coin], power=0.5) == 6
+
+
+def test_the_noise_inside_every_case_counts() -> None:
+    # Both differences are 0.5, so nothing between the cases; each has 0.125 of noise inside.
+    # (1.96 * sqrt(0.125) / 0.5) squared is 1.92. Counting only the last case would give 0.96.
+    assert cases_needed([([True, False], [False, False]), ([True, True], [True, False])]) == 2
+
+
+def test_no_number_of_cases_settles_a_difference_of_zero_and_none_is_needed_without_noise() -> None:
+    assert cases_needed([([True, True], [True, True])]) is None
+    assert cases_needed([([True], [False]), ([False], [True])]) is None
+    assert cases_needed([([True, True], [False, False])]) == 0
+
+
+def test_the_cases_needed_refuse_a_case_missing_an_arm() -> None:
+    with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
+        cases_needed([([True], [])])
+    with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
+        cases_needed([])

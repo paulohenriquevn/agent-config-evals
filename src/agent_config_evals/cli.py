@@ -8,7 +8,8 @@ import json
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,15 @@ from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_line
 from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
 from .scaffold import ScaffoldError, new_skill
-from .scorecard import action_lines, build_scorecard, scorecard_lines, scorecard_warnings
+from .scorecard import (
+    Change,
+    action_lines,
+    build_scorecard,
+    change_lines,
+    compare_scorecards,
+    scorecard_lines,
+    scorecard_warnings,
+)
 from .spec import (
     CASE_FILE,
     ROUTING_FILE,
@@ -69,6 +78,7 @@ from .spec import (
     validate_routing,
     validate_suite,
 )
+from .stats import POWER, cases_for, detectable_difference
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
@@ -376,12 +386,20 @@ def print_compare(report: CompareReport) -> None:
     if interval:
         value, low, high = interval
         print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {report.verdict}")
+        _print_cases_needed(report)
     for p in report.pairwise:
         print(
             f"  preference {p.case}: with skill won {p.wins}, lost {p.losses}, tied {p.ties}"
             f"{f', {p.errors} error(s)' if p.errors else ''}  win rate {_pct(p.win_rate)}"
         )
     print(f"cost ${report.cost_usd:.4f}")
+
+
+def _print_cases_needed(report: CompareReport, indent: str = "") -> None:
+    needed = report.cases_needed()
+    if needed:
+        has = len(report.paired())
+        print(f"{indent}about {needed} cases like these would settle a difference of this size; it has {has}")
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -472,6 +490,7 @@ def print_obey(report: ObeyReport) -> None:
             f"  difference {value:+.0%} [{low:+.0%}, {high:+.0%}]  verdict: {artifact.verdict}"
             f"{f'  errors {errors}' if errors else ''}"
         )
+        _print_cases_needed(artifact, indent="    ")
         denied = sum(bool(r.run.permission_denials) for arm in (with_it, without_it) for r in arm.results)
         if denied:
             print(
@@ -518,6 +537,41 @@ def cmd_obey(args: argparse.Namespace) -> int:
     )
     print(f"report: {_write_report(Path(args.out), 'obey', data)}")
     return obey_exit_code(report)
+
+
+def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: float | None = None) -> list[str]:
+    """What `obey` could show about each artifact with these cases, before any run is paid for."""
+    counts = Counter(case.artifact for case in cases if case.artifact is not None)
+    lines = []
+    for artifact, count in counts.items():
+        smallest = detectable_difference(count, runs, baseline)
+        shows = "too few to show any gain" if smallest is None else f"shows a gain of {smallest:.0%} or more"
+        lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
+        if gain is not None and (smallest is None or smallest > gain):
+            lines.append(f"    a gain of {gain:.0%} needs about {cases_for(gain, runs, baseline)} cases")
+    lines.append(
+        f"assumed: without the file the agent passes {baseline:.0%} of the runs, and a gain counts as shown "
+        f"when {POWER:.0%} of the experiments would end in a verdict"
+    )
+    return lines
+
+
+def cmd_power(args: argparse.Namespace) -> int:
+    if not 0 <= args.baseline < 1:
+        print("error: --baseline must be from 0 to under 1", file=sys.stderr)
+        return EXIT_USAGE
+    if args.gain is not None and not 0 < args.gain <= 1 - args.baseline:
+        print(f"error: --gain must be above 0 and leave room over the baseline of {args.baseline}", file=sys.stderr)
+        return EXIT_USAGE
+    suite = Path(args.suite)
+    if _print_issues(validate_suite(suite, None)):
+        return EXIT_INVALID
+    cases = _in_split(load_suite(suite), args.split)
+    if not cases:
+        print(f"error: no cases in split {args.split!r}", file=sys.stderr)
+        return EXIT_USAGE
+    print("\n".join(power_lines(cases, args.n, args.baseline, args.gain)))
+    return EXIT_OK
 
 
 def print_route(report: RouteReport) -> None:
@@ -757,16 +811,25 @@ def cmd_report(args: argparse.Namespace) -> int:
     except ReportError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    items = build_scorecard(suites, config, lint_config(config) if config is not None else ())
+    lint_issues = lint_config(config) if config is not None else ()
+    items = build_scorecard(suites, config, lint_issues)
+    changes: list[Change] = []
+    if args.baseline:
+        try:
+            earlier = collect([Path(p) for p in args.baseline], args.min_rate, args.latest)
+        except ReportError as exc:
+            print(f"error: baseline: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        # The lint of today's configuration on both sides: the baseline is about what the runs said then.
+        changes = compare_scorecards(build_scorecard(earlier, config, lint_issues), items, args.min_score)
     warnings = scorecard_warnings(suites, config)
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
-    print(
-        "\n".join(summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score))
-    )
+    lines = summary_lines(suites) + scorecard_lines(items, args.min_score) + action_lines(items, args.min_score)
+    print("\n".join(lines + (change_lines(changes) if args.baseline else [])))
     pages = (
-        ("junit", args.junit, to_junit(suites, items, args.min_score)),
-        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate)),
+        ("junit", args.junit, to_junit(suites, items, args.min_score, changes)),
+        ("html", args.html, to_html(suites, items, args.min_score, warnings, args.min_rate, changes)),
     )
     for label, target, text in pages:
         if target is None:
@@ -775,7 +838,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
         print(f"{label}: {path}")
-    return EXIT_INVALID if failed(suites, items, args.min_score) else EXIT_OK
+    return EXIT_INVALID if failed(suites, items, args.min_score, changes) else EXIT_OK
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
@@ -1001,6 +1064,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_obey)
 
+    p = sub.add_parser("power", help="say what difference the cases of a suite could show, without running anything")
+    p.add_argument("suite", help="directory with cases/<name>/outcome.yaml, each naming the artifact it tests")
+    split_option(p)
+    p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
+    p.add_argument(
+        "--baseline",
+        type=float,
+        default=0.5,
+        metavar="RATE",
+        help="pass rate expected without the file, from 0 to under 1 (default: 0.5, the noisiest)",
+    )
+    p.add_argument("--gain", type=float, metavar="RATE", help="also say how many cases a gain of this size needs")
+    p.set_defaults(func=cmd_power)
+
     p = sub.add_parser("route", help="measure which subagent is called and which rule is loaded")
     p.add_argument("suite", help="directory with routing.yaml, and files/ for a project the prompts work on")
     p.add_argument(
@@ -1045,6 +1122,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="the configuration the reports measured: lists every item of it, measured or not, with its lint result",
     )
     p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
+    p.add_argument(
+        "--baseline",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="reports of an earlier run, a file or a directory: shows what changed per item and fails when an "
+        "item that was `keep` is now `improve` or `remove` (repeatable)",
+    )
     p.set_defaults(func=cmd_report)
 
     p = sub.add_parser("draft", help="write a first suite for a configuration, one item at a time")

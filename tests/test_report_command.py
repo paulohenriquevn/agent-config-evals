@@ -122,6 +122,7 @@ def test_report_parser_defaults() -> None:
         "latest": False,
         "config": None,
         "min_score": None,
+        "baseline": [],
     }
 
 
@@ -339,3 +340,118 @@ def test_the_lint_findings_of_the_configuration_reach_the_scorecard(
     assert code == 0
     assert "    -  memory AGENTS.md  not measured, lint 0\n" in out
     assert "  improve  memory AGENTS.md  lint: error agents-md-ignored\n" in out
+
+
+# --- against a baseline ------------------------------------------------------------------------------
+
+
+def targeted_at(root: Path, run: str, recall: float) -> Path:
+    path = root / run / "route.json"
+    path.parent.mkdir(parents=True)
+    data = {
+        "meta": {"command": "route"},
+        "config": "cfg",
+        "prompts": [prompt("ask the helper", True, 4)],
+        "targets": [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": recall}],
+    }
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_an_item_that_was_fine_in_the_baseline_and_is_not_now_fails_the_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before, now = targeted_at(tmp_path, "before", 1.0), targeted_at(tmp_path, "now", 0.2)
+    junit, page = tmp_path / "r.xml", tmp_path / "r.html"
+    options = ["--min-score", "50", "--junit", str(junit), "--html", str(page)]
+
+    alone = main(["report", str(now)])
+    capsys.readouterr()
+    against = main(["report", str(now), "--baseline", str(before), *options])
+
+    out, err = capsys.readouterr()
+    assert (alone, against, err) == (0, 1, "")
+    assert out.splitlines()[4:8] == [
+        "actions: 1 improve",
+        "  improve  agent  helper  score 33 is under 50",
+        "baseline: 1 regressed",
+        "  REGRESSED  agent  helper  score 100 -> 33  keep -> improve",
+    ]
+    case = ElementTree.fromstring(junit.read_text()).find("testsuite[@name='items']/testcase")
+    assert case is not None
+    properties = {p.get("name"): p.get("value") for p in case.findall("properties/property")}
+    assert (properties["action_before"], properties["score_before"]) == ("keep", "100.0")
+    failure = case.find("failure")
+    assert failure is not None and (failure.get("type"), failure.get("message")) == (
+        "regression",
+        "was keep in the baseline and is improve now",
+    )
+    text = page.read_text()
+    assert '<td class="before">100 keep<span class="flag">regressed</span></td>' in text
+    assert "1 item is under 50 and 1 item regressed against the baseline." in text
+
+
+def test_a_regression_fails_the_report_without_a_line_for_the_score(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Under no `--min-score`, a lint finding is what turns keep into improve; here it is a failed prompt."""
+    before = targeted_at(tmp_path, "before", 1.0)
+    now = route_file(tmp_path, "now", prompt("ask the helper", True, 0))
+    data = json.loads(now.read_text())
+    data["targets"] = [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}]
+    now.write_text(json.dumps(data))
+    junit = tmp_path / "r.xml"
+
+    code = main(["report", str(now), "--baseline", str(before), "--latest", "--junit", str(junit)])
+
+    out = capsys.readouterr().out
+    assert code == 1 and "  REGRESSED  agent  helper  score 100 -> 100  keep -> improve\n" in out
+    root = ElementTree.fromstring(junit.read_text())
+    assert root.find("testsuite[@name='items']").get("failures") == "1"
+    assert root.find("testsuite[@name='items']/testcase/failure").get("type") == "regression"
+
+
+def test_a_baseline_that_says_the_same_changes_nothing_but_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before, now = targeted_at(tmp_path, "before", 1.0), targeted_at(tmp_path, "now", 1.0)
+    page = tmp_path / "r.html"
+
+    code = main(["report", str(now), "--baseline", str(before), "--html", str(page)])
+
+    out = capsys.readouterr().out
+    assert code == 0 and out.splitlines()[-2] == "baseline: 1 the same"
+    assert '<td class="before">100 keep</td>' in page.read_text()
+    assert ">before</th>" in page.read_text()
+
+
+def test_without_a_baseline_the_page_and_the_file_say_nothing_of_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now, junit, page = targeted_at(tmp_path, "now", 1.0), tmp_path / "r.xml", tmp_path / "r.html"
+
+    main(["report", str(now), "--junit", str(junit), "--html", str(page)])
+
+    assert "\nbaseline:" not in capsys.readouterr().out
+    assert "_before" not in junit.read_text() and ">before</th>" not in page.read_text()
+
+
+def test_an_item_the_baseline_did_not_have_is_new(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    now, page = targeted_at(tmp_path, "now", 1.0), tmp_path / "r.html"
+    before = route_file(tmp_path, "before", prompt("ask someone else", True, 4))
+    junit = tmp_path / "r.xml"
+
+    code = main(["report", str(now), "--baseline", str(before), "--html", str(page), "--junit", str(junit)])
+
+    assert code == 0 and "baseline: 1 new\n" in capsys.readouterr().out
+    assert '<td class="before none">new</td>' in page.read_text()
+    assert "action_before" not in junit.read_text()
+
+
+def test_a_baseline_without_a_report_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    now = targeted_at(tmp_path, "now", 1.0)
+    (tmp_path / "empty").mkdir()
+
+    assert main(["report", str(now), "--baseline", str(tmp_path / "empty")]) == 2
+
+    assert capsys.readouterr().err.startswith("error: baseline: ")
