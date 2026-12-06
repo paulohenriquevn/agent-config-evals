@@ -86,6 +86,11 @@ def verdict(interval: tuple[float, float, float] | None) -> str:
 Paired = Sequence[tuple[Sequence[bool], Sequence[bool]]]
 
 
+def _no_hair(difference: float) -> float:
+    """Zero for what binary floating point left of a sum of fractions that is zero; a real difference as it is."""
+    return 0.0 if abs(difference) < 1e-12 else difference  # pragma: no mutate (any bound far under 1/cases works)
+
+
 def paired_bootstrap(
     cases: Paired,
     # At 10,000 iterations the result barely moves with either default; tests check them on the signature.
@@ -108,7 +113,7 @@ def paired_bootstrap(
     def resample(values: Sequence[bool]) -> float:
         return sum(rng.choice(values) for _ in values) / len(values)
 
-    observed = sum(mean(a) - mean(b) for a, b in cases) / len(cases)
+    observed = _no_hair(sum(mean(a) - mean(b) for a, b in cases) / len(cases))
     diffs = []
     for _ in range(iterations):
         picks = [cases[rng.randrange(len(cases))] for _ in cases]
@@ -208,7 +213,7 @@ def cases_needed(cases: Paired, power: float = POWER) -> int | None:
         with_rate, without_rate = sum(with_runs) / len(with_runs), sum(without_runs) / len(without_runs)
         differences.append(with_rate - without_rate)
         inside += with_rate * (1 - with_rate) / len(with_runs) + without_rate * (1 - without_rate) / len(without_runs)
-    observed = sum(differences) / len(cases)
+    observed = _no_hair(sum(differences) / len(cases))
     if observed == 0:
         return None
     between = sum((difference - observed) ** 2 for difference in differences) / len(cases)

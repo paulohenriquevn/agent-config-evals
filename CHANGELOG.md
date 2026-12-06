@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-06
+
 ### Added
 
 - `report --baseline <paths>` compares the scorecard with the one of an earlier run: it prints the items that regressed or changed, exits 1 when an item that was `keep` is now `improve` or `remove`, adds `score_before` and `action_before` to the JUnit properties with a `failure` of type `regression`, and a `before` column to the page. (#80)
@@ -24,7 +26,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- An interval that ends at zero no longer reads as `helps` or `hurts`: the limit could come out as 1.4e-17 through floating point, and the verdict took that for a difference. (#84)
+- An interval that ends at zero no longer reads as `helps` or `hurts`: the limit could come out as 1.4e-17 through floating point, and the verdict took that for a difference. Cases that cancel out now report a difference of exactly 0. (#84)
 
 ## [0.9.0] - 2026-12-06
 
@@ -170,7 +172,8 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.7.0...v0.8.0

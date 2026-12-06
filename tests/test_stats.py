@@ -156,6 +156,16 @@ def test_an_interval_that_ends_at_zero_is_not_a_verdict() -> None:
     assert (interval[1], verdict(interval)) == (0.0, "no clear difference")
 
 
+def test_cases_that_cancel_out_show_no_difference_and_ask_for_no_cases() -> None:
+    # 3 of 3 against 2 of 3, and 1 of 3 against 2 of 3: the mean is zero, and floating point made it 2.8e-17.
+    cases = [([True, True, True], [True, True, False]), ([True, False, False], [True, True, False])]
+
+    observed, _ = paired_bootstrap(cases, seed=0, iterations=10)
+
+    assert observed == 0.0
+    assert cases_needed(cases) is None
+
+
 # --- several comparisons at once ---------------------------------------------------------------------
 
 
