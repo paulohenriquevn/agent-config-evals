@@ -577,12 +577,20 @@ def test_draft_writes_a_suite_the_other_commands_accept(
         "next: read the drafted cases, since each one says what a model read in the file, then run "
         f"`agent-config-evals validate {suite} --config {root}` and `obey`"
     )
+    assumed = (
+        "assumed: without the file the agent passes 50% of the runs, and a gain counts as shown when 80% of the "
+        "experiments would end in a verdict"
+    )
     assert out.splitlines() == [
         "drafted  CLAUDE.md: 1 case(s)",
         "    wrote cases/claude-branch-with-switch/outcome.yaml",
         "drafted  .claude/agents/reporter.md: 0 case(s), 2 routing prompt(s), 1 rejected",
         "    rejected case 1 (branch with switch): prompt: the suite already has a case with this prompt",
         "1 case(s) and 2 routing prompt(s) written, proposer cost $0.0200",
+        "what `obey -n 3` could show with the cases the suite has now:",
+        "  CLAUDE.md  1 case(s) x 3 run(s): too few to show any gain",
+        "    a gain of 30% needs about 20 cases",
+        assumed,
         next_step,
     ]
     assert second.splitlines()[-3:] == [
@@ -619,3 +627,16 @@ def test_draft_exits_1_when_an_item_got_nothing_and_2_on_a_bad_request(
     assert unknown_err == "error: nope.md is not an item of the configuration; it has CLAUDE.md\n"
     assert cases_err == "error: --cases must be at least 1\n"
     assert one_case == 0 and "Write 1 cases." in " ".join(calls[-1])
+
+
+def test_draft_that_writes_only_routing_prompts_says_nothing_about_cases(
+    tmp_path: Path, fake_claude: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, suite = tmp_path / "cfg", tmp_path / "suite"
+    config_at(root, {".claude/agents/reporter.md": AGENT})
+    monkeypatch.setenv("FAKE_CLAUDE_DRAFT", json.dumps({"cases": [], "routing": ROUTING}))
+
+    code = main(["draft", str(suite), "--config", str(root), "--claude-bin", str(fake_claude)])
+
+    out = capsys.readouterr().out
+    assert code == 0 and "could show" not in out and out.splitlines()[-1].startswith("next: ")
