@@ -136,6 +136,26 @@ def test_paired_bootstrap_rejects_a_case_missing_an_arm() -> None:
         paired_bootstrap_diff_ci([])
 
 
+def test_noise_from_adding_thirds_does_not_make_a_verdict() -> None:
+    # Six cases with 2 of 3 against 1 of 3: some resamples add up to zero, and the sum has to be exactly zero.
+    cases = [([True, True, False], [True, False, False])] * 6
+
+    _, replicates = paired_bootstrap(cases, seed=0, iterations=2000)
+
+    assert all(value == 0 or abs(value) > 1e-9 for value in replicates)
+    assert 0.0 in replicates
+
+
+def test_an_interval_that_ends_at_zero_is_not_a_verdict() -> None:
+    # One case with 3 of 3 against 1 of 3 and three with 2 of 3 against 1 of 3: the lower limit is a sum of thirds
+    # that is zero, and binary floating point made it 1.4e-17, which read as `helps`.
+    cases = [([True, True, True], [True, False, False])] + [([True, True, False], [True, False, False])] * 3
+
+    interval = paired_bootstrap_diff_ci(cases, seed=0)
+
+    assert (interval[1], verdict(interval)) == (0.0, "no clear difference")
+
+
 # --- several comparisons at once ---------------------------------------------------------------------
 
 

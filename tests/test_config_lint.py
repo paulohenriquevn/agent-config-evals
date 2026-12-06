@@ -463,38 +463,42 @@ def test_config_lint_reports_a_skill_description_over_the_limit(tmp_path: Path) 
 
 def test_config_lint_reports_a_duplicate_skill_name_and_goes_on(tmp_path: Path) -> None:
     files = {
-        ".claude/skills/one/SKILL.md": SKILL.format(name="reviewer", description="Reviews pull requests for bugs."),
+        ".claude/skills/reviewer/SKILL.md": SKILL.format(
+            name="reviewer", description="Reviews pull requests for bugs."
+        ),
         ".claude/skills/two/SKILL.md": SKILL.format(name="reviewer", description="Reviews pull requests for bugs."),
         ".claude/skills/zed/SKILL.md": SKILL.format(name="zed", description="Reviews pull requests for bugs."),
     }
 
     found = skill_issues(tmp_path, files)
 
+    # Two directories cannot both carry the name, so the second one is reported for that as well.
     assert [(i.severity, i.code, i.files) for i in found] == [
-        ("error", "duplicate-skill", (".claude/skills/one/SKILL.md", ".claude/skills/two/SKILL.md")),
-        ("warning", "skill-overlap", (".claude/skills/one/SKILL.md", ".claude/skills/zed/SKILL.md")),
+        ("error", "skill-name", (".claude/skills/two/SKILL.md",)),
+        ("error", "duplicate-skill", (".claude/skills/reviewer/SKILL.md", ".claude/skills/two/SKILL.md")),
+        ("warning", "skill-overlap", (".claude/skills/reviewer/SKILL.md", ".claude/skills/zed/SKILL.md")),
     ]
-    assert found[0].message == "reviewer: defined in .claude/skills/one/SKILL.md and .claude/skills/two/SKILL.md"
+    assert found[1].message == "reviewer: defined in .claude/skills/reviewer/SKILL.md and .claude/skills/two/SKILL.md"
 
 
 def test_config_lint_reports_overlapping_skill_descriptions(tmp_path: Path) -> None:
     files = {
-        ".claude/skills/one/SKILL.md": SKILL.format(
+        ".claude/skills/reviewer/SKILL.md": SKILL.format(
             name="reviewer", description="Reviews pull requests for security bugs."
         ),
-        ".claude/skills/two/SKILL.md": SKILL.format(
+        ".claude/skills/auditor/SKILL.md": SKILL.format(
             name="auditor", description="Reviews pull requests for security flaws."
         ),
-        ".claude/skills/three/SKILL.md": SKILL.format(name="writer", description="Drafts release notes from commits."),
+        ".claude/skills/writer/SKILL.md": SKILL.format(name="writer", description="Drafts release notes from commits."),
         ".claude/agents/four.md": AGENT.format(name="helper", description="Reviews pull requests for security bugs."),
     }
 
     found = skill_issues(tmp_path, files)
 
     assert [(i.severity, i.code) for i in found] == [("warning", "skill-overlap")]
-    assert found[0].message.startswith("reviewer ~ auditor: similarity 0.")
+    assert found[0].message.startswith("auditor ~ reviewer: similarity 0.")
     assert found[0].message.endswith("; shared: pull, requests, reviews, security")
-    assert found[0].files == (".claude/skills/one/SKILL.md", ".claude/skills/two/SKILL.md")
+    assert found[0].files == (".claude/skills/auditor/SKILL.md", ".claude/skills/reviewer/SKILL.md")
     assert skill_issues(tmp_path, files, overlap=0.99) == []
 
 
@@ -529,3 +533,19 @@ def test_a_skill_finding_reaches_the_scorecard_as_its_lint(tmp_path: Path) -> No
 
     assert {name: item.dimensions["lint"] for name, item in items.items()} == {"one": 50.0, "two": 50.0, "three": 100.0}
     assert items["one"].issues == ("warning skill-overlap",)
+
+
+def test_config_lint_reports_a_skill_named_differently_from_its_directory(tmp_path: Path) -> None:
+    files = {
+        ".claude/skills/pr-audit-dir/SKILL.md": SKILL.format(name="pr-audit", description="Audits a pull request."),
+        ".claude/skills/same/SKILL.md": SKILL.format(name="same", description="Drafts release notes from commits."),
+    }
+
+    assert [(i.severity, i.code, i.message, i.files) for i in skill_issues(tmp_path, files)] == [
+        (
+            "error",
+            "skill-name",
+            ".claude/skills/pr-audit-dir/SKILL.md: name pr-audit must match the directory pr-audit-dir",
+            (".claude/skills/pr-audit-dir/SKILL.md",),
+        )
+    ]

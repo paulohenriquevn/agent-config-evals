@@ -729,6 +729,28 @@ def unclear_obey(verdict: str = "no clear difference", **difference: Any) -> Any
             "a difference of +44% is not clear with 3 cases; about 12 would settle it",
         ),
         ({"value": -0.2, "paired_cases": 1, "cases_needed": None}, "a difference of -20% is not clear with 1 case"),
+        (
+            {"value": 0.33, "ci95_low": 0.06, "paired_cases": 6, "p_value_holm": 0.098},
+            (
+                "a difference of +33% in 6 cases is clear alone and does not survive the adjustment for the other "
+                "files of the run"
+            ),
+        ),
+        (
+            {"value": -0.33, "ci95_low": -0.6, "ci95_high": -0.06, "paired_cases": 1, "p_value_holm": 0.098},
+            (
+                "a difference of -33% in 1 case is clear alone and does not survive the adjustment for the other "
+                "files of the run"
+            ),
+        ),
+        (
+            {"value": 0.33, "ci95_low": 0.06, "paired_cases": 6, "p_value_holm": None, "cases_needed": 9},
+            "a difference of +33% is not clear with 6 cases; about 9 would settle it",
+        ),
+        (
+            {"value": 0.2, "paired_cases": 6, "p_value_holm": 0.4, "cases_needed": 9},
+            "a difference of +20% is not clear with 6 cases; about 9 would settle it",
+        ),
         ({"value": 0.3}, "no difference found with it or without it"),
         ({"value": 0.3, "paired_cases": 0}, "no difference found with it or without it"),
     ],

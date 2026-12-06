@@ -40,7 +40,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,002 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,014 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -307,7 +307,7 @@ On 2026-12-06, five files of a real configuration were measured with Haiku on 2 
 
 Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises.
 
-`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one.
+`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one. When the adjustment takes a verdict back, `obey` says so under the artifact and gives no number of cases: the estimate is for one comparison.
 
 ### Which subagent is called, which rule is loaded
 
@@ -369,7 +369,7 @@ It also reports files that sit in the configuration without taking effect:
 - A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
 - With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
-- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
+- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory is an error, because reports name it by one and the configuration by the other. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
 
@@ -398,7 +398,7 @@ That is the output of one run on 2026-12-06 with Claude Haiku. Another run write
 
 It makes one model call per item. For a subagent it also writes prompts for `route`: some that should reach it and some that should not. Nothing the model writes is kept without the validation a hand-written case goes through. Each case needs a known good answer that passes its checks and a known bad one that fails them, and a case that does not is rejected with the reason, as the first one above was. A draft uses neither `rubric` nor `file_regex` checks, because the first needs a judge and the second a fixture.
 
-The output ends with what `obey` could show with the cases the suite has, in the words of `power`. Three cases per item keep a first draft cheap and are rarely enough for a verdict, so read that part before you pay for a run, and raise `--cases` for the files you care about.
+The output ends with what `obey` could show with the `dev` cases the suite has, the ones it runs by default, in the words of `power`. Three cases per item keep a first draft cheap and are rarely enough for a verdict, so read that part before you pay for a run, and raise `--cases` for the files you care about.
 
 A second run skips the items the suite already covers, and no file is replaced. `--artifact CLAUDE.md` drafts for one item, also when it is covered. The command exits with 1 when an item that was asked for got no case.
 
@@ -580,9 +580,9 @@ baseline: 1 regressed
   REGRESSED  agent  helper  score 100 -> 33  keep -> improve
 ```
 
-An item regressed when it was `keep` in the baseline and is `improve` or `remove` now, and that fails the report with exit 1. Any other move, such as `retest` to `keep` or a score that went down while the action stayed, is listed as `changed` and does not fail it. An item the baseline did not have is `new`. The JUnit file gets `score_before` and `action_before` on each item and a `failure` of type `regression`, and the page gets a `before` column.
+An item regressed when it was `keep` in the baseline and is `improve` or `remove` now, and that fails the report with exit 1. Any other move, such as `retest` to `keep` or a score that went down while the action stayed, is listed as `changed` and does not fail it. That includes `keep` to `measure`, an item the new run did not cover: the baseline cannot tell a file that got worse from one nobody ran. An item the baseline did not have is `new`. The JUnit file gets `score_before` and `action_before` on each item and a `failure` of type `regression`, and the page gets a `before` column.
 
-`--min-score` and the lint of `--config` apply to both sides as they are today, so the comparison is about what the runs said. It holds two runs. A series over more runs is not kept anywhere yet.
+`--min-score` and the lint of `--config` apply to both sides as they are today, so the comparison is about what the runs said. An item gets to `improve` or `remove` through a failed check or a score under the line, and each of those already exits 1 without a baseline. What the baseline adds is the list of the items that moved. It holds two runs. A series over more runs is not kept anywhere yet.
 
 ## Safety and cost
 

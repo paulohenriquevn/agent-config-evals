@@ -388,6 +388,7 @@ def test_an_item_that_was_fine_in_the_baseline_and_is_not_now_fails_the_report(
     )
     text = page.read_text()
     assert '<td class="before">100 keep<span class="flag">regressed</span></td>' in text
+    assert "under the line 1</button>" in text and text.count('data-state="below"') == 1
     assert "1 item is under 50 and 1 item regressed against the baseline." in text
 
 
@@ -455,3 +456,20 @@ def test_a_baseline_without_a_report_exits_2(tmp_path: Path, capsys: pytest.Capt
     assert main(["report", str(now), "--baseline", str(tmp_path / "empty")]) == 2
 
     assert capsys.readouterr().err.startswith("error: baseline: ")
+
+
+def test_a_regressed_item_over_the_line_is_not_shown_as_under_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = targeted_at(tmp_path, "before", 1.0)
+    now = route_file(tmp_path, "now", prompt("ask the helper", True, 0))
+    data = json.loads(now.read_text())
+    data["targets"] = [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}]
+    now.write_text(json.dumps(data))
+    page = tmp_path / "r.html"
+
+    code = main(["report", str(now), "--baseline", str(before), "--min-score", "5", "--html", str(page)])
+
+    text = page.read_text()
+    assert code == 1 and '<span class="flag">regressed</span>' in text
+    assert "under the line 0</button>" in text and 'data-state="below"' not in text and ">under 5<" not in text

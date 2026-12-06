@@ -259,9 +259,44 @@ def test_a_verdict_alone_has_to_survive_the_other_artifacts_judged_with_it(tmp_p
         assert artifact["difference"]["ci95_low"] > 0
         assert artifact["difference"]["p_value_holm"] == pytest.approx(3 * artifact["difference"]["p_value"])
         assert artifact["verdict"] == "no clear difference"
-        # The estimate from these 8 cases is 7, and an unclear verdict never asks for fewer than one more.
-        assert artifact["difference"]["cases_needed"] == 9
+        # The estimate is for one comparison, so a verdict the adjustment took back gets none.
+        assert artifact["difference"]["cases_needed"] is None
     assert (together.verdict, obey_exit_code(together)) == ("no clear difference", 3)
+    assert (alone.artifacts[0].adjusted_away, together.artifacts[0].adjusted_away) == (False, True)
+
+
+def test_obey_says_when_the_adjustment_took_a_verdict_back(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    rules = [f".claude/rules/{name}.md" for name in ("a", "b", "c")]
+    config = load_agent_config(write(tmp_path / "three", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
+    report = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=1)
+
+    print_obey(report)
+
+    lines = capsys.readouterr().out.splitlines()
+    adjusted = report.artifacts[0].p_value_holm
+    assert adjusted is not None
+    assert lines[1] == (
+        "    the interval alone is clear; after Holm's adjustment for the 3 artifacts of this run the p-value is "
+        f"{adjusted:.3f}, above 0.05"
+    )
+    assert not any("would settle" in line for line in lines)
+
+
+def test_one_more_case_is_the_least_an_unclear_verdict_asks_for(config: AgentConfig) -> None:
+    class HalfTheTime(FakeConfigRunner):
+        """Obeys in every run with the file and in two of three without it, in each case."""
+
+        def run_config(self, prompt: str, config: AgentConfig, without: str | None = None, *args: Any) -> RunRecord:
+            self.calls.append((prompt, without))
+            turn = sum(1 for seen in self.calls if seen == (prompt, without))
+            return bash("git switch -c x" if without is None or turn != 2 else "git checkout -b x")
+
+    report = run_obey(config, [branch_case(str(index)) for index in range(3)], HalfTheTime(), None, n=3)
+
+    difference = report.to_dict()["artifacts"][0]["difference"]
+    assert (difference["value"], report.verdict) == (pytest.approx(1 / 3), "no clear difference")
+    # The estimate from these 3 cases is 3, which they have already failed to settle.
+    assert difference["cases_needed"] == 4
 
 
 def test_two_clear_artifacts_stay_clear_together(config: AgentConfig) -> None:

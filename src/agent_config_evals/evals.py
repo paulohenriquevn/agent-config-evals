@@ -342,14 +342,22 @@ class CompareReport:
     @property
     def verdict(self) -> str:
         """What the interval says, unless it is one of several comparisons and does not survive the adjustment."""
+        return "no clear difference" if self.adjusted_away else verdict(self.interval())
+
+    @property
+    def adjusted_away(self) -> bool:
+        """The interval alone gives a verdict, and the adjustment for the other comparisons takes it back."""
         alone = verdict(self.interval())
-        adjusted_away = self.p_value_holm is not None and self.p_value_holm > ALPHA
-        return "no clear difference" if adjusted_away and alone in ("helps", "hurts") else alone
+        return alone in ("helps", "hurts") and self.p_value_holm is not None and self.p_value_holm > ALPHA
 
     def cases_needed(self) -> int | None:
-        """About how many cases would turn the difference into a verdict; None with a verdict or no difference."""
+        """About how many cases would turn the difference into a verdict; None with a verdict or no difference.
+
+        None too when the adjustment took the verdict back: the estimate is for one comparison, and how many
+        cases the adjusted one needs depends on what the other artifacts show.
+        """
         cases = self.paired()
-        if not cases or self.verdict != "no clear difference":
+        if not cases or self.verdict != "no clear difference" or self.adjusted_away:
             return None
         needed = cases_needed(cases)
         return None if needed is None else max(needed, len(cases) + 1)

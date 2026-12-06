@@ -587,7 +587,7 @@ def test_draft_writes_a_suite_the_other_commands_accept(
         "drafted  .claude/agents/reporter.md: 0 case(s), 2 routing prompt(s), 1 rejected",
         "    rejected case 1 (branch with switch): prompt: the suite already has a case with this prompt",
         "1 case(s) and 2 routing prompt(s) written, proposer cost $0.0200",
-        "what `obey -n 3` could show with the cases the suite has now:",
+        "what `obey -n 3` could show with the dev cases the suite has now:",
         "  CLAUDE.md  1 case(s) x 3 run(s): too few to show any gain",
         "    a gain of 30% needs about 20 cases",
         assumed,
@@ -640,3 +640,37 @@ def test_draft_that_writes_only_routing_prompts_says_nothing_about_cases(
 
     out = capsys.readouterr().out
     assert code == 0 and "could show" not in out and out.splitlines()[-1].startswith("next: ")
+
+
+def test_the_closing_hint_counts_only_the_cases_obey_runs_by_default(
+    tmp_path: Path, fake_claude: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, suite = tmp_path / "cfg", tmp_path / "suite"
+    config_at(root, {"CLAUDE.md": "Use git switch.\n"})
+    held_out = {**case(prompt="Create a branch called held-out."), "artifact": "CLAUDE.md", "split": "test"}
+    held_out.pop("name")
+    (suite / "cases" / "held-out").mkdir(parents=True)
+    (suite / "cases" / "held-out" / "outcome.yaml").write_text(yaml.safe_dump(held_out))
+
+    code = main(
+        ["draft", str(suite), "--config", str(root), "--claude-bin", str(fake_claude), "--artifact", "CLAUDE.md"]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0 and "  CLAUDE.md  1 case(s) x 3 run(s): too few to show any gain\n" in out
+
+
+def test_a_case_that_was_there_and_does_not_validate_costs_the_hint_and_nothing_else(
+    tmp_path: Path, fake_claude: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, suite = tmp_path / "cfg", tmp_path / "suite"
+    config_at(root, {"CLAUDE.md": "Use git switch.\n"})
+    (suite / "cases" / "old").mkdir(parents=True)
+    (suite / "cases" / "old" / "outcome.yaml").write_text("prompt: An old case with no checks.\n")
+
+    code = main(["draft", str(suite), "--config", str(root), "--claude-bin", str(fake_claude)])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0 and lines[0] == "drafted  CLAUDE.md: 1 case(s)"
+    assert lines[-2] == f"a case of the suite does not validate; run `agent-config-evals validate {suite}`"
+    assert lines[-1].startswith("next: ") and not any("could show" in line for line in lines)
