@@ -539,6 +539,11 @@ def cmd_obey(args: argparse.Namespace) -> int:
     return obey_exit_code(report)
 
 
+# What `draft` assumes when it says what its suite could show: the defaults of `obey` and `power`, and a gain
+# large enough to be worth a file.
+HINT_RUNS, HINT_BASELINE, HINT_GAIN = 3, 0.5, 0.3
+
+
 def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: float | None = None) -> list[str]:
     """What `obey` could show about each artifact with these cases, before any run is paid for."""
     counts = Counter(case.artifact for case in cases if case.artifact is not None)
@@ -856,6 +861,11 @@ def cmd_draft(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     print("\n".join(draft_lines(drafts)))
     if any(draft.drafted for draft in drafts):
+        cases = load_suite(suite) if (suite / "cases").is_dir() else []
+        if cases:
+            # A first suite is small, and a run that could not have ended in a verdict is money spent on nothing.
+            print(f"what `obey -n {HINT_RUNS}` could show with the cases the suite has now:")
+            print("\n".join(power_lines(cases, HINT_RUNS, HINT_BASELINE, HINT_GAIN)))
         print(
             "next: read the drafted cases, since each one says what a model read in the file, then run "
             f"`agent-config-evals validate {suite} --config {args.config}` and `obey`"

@@ -40,7 +40,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,001 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,002 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -397,6 +397,8 @@ drafted  .claude/agents/zebra-reporter.md: 2 case(s), 4 routing prompt(s)
 That is the output of one run on 2026-12-06 with Claude Haiku. Another run writes other cases.
 
 It makes one model call per item. For a subagent it also writes prompts for `route`: some that should reach it and some that should not. Nothing the model writes is kept without the validation a hand-written case goes through. Each case needs a known good answer that passes its checks and a known bad one that fails them, and a case that does not is rejected with the reason, as the first one above was. A draft uses neither `rubric` nor `file_regex` checks, because the first needs a judge and the second a fixture.
+
+The output ends with what `obey` could show with the cases the suite has, in the words of `power`. Three cases per item keep a first draft cheap and are rarely enough for a verdict, so read that part before you pay for a run, and raise `--cases` for the files you care about.
 
 A second run skips the items the suite already covers, and no file is replaced. `--artifact CLAUDE.md` drafts for one item, also when it is covered. The command exits with 1 when an item that was asked for got no case.
 
