@@ -256,6 +256,84 @@ def cases_for(gain: float, runs: int, baseline: float = 0.5, power: float = POWE
     return max(1, math.ceil(reach**2 * noise / gain**2))
 
 
+def _sign_flip_p_of_units(units: Sequence[int]) -> float:
+    """`sign_flip_p_value` for whole numbers, counted without listing the flips, so it is fast with many cases.
+
+    The product of (1 + x**u) over the cases has, at x**c, the number of flips whose positive part adds up
+    to c. It is kept in one integer, with a slot of bits wide enough for the largest count per power of x.
+    """
+    moving = [abs(unit) for unit in units if unit]
+    if not moving:
+        return 1.0
+    total, observed, slot = sum(moving), abs(sum(units)), len(moving) + 1
+    counts = 1
+    for unit in moving:
+        counts += counts << (unit * slot)
+    mask = (1 << slot) - 1
+    # A flip whose positive part is c has the sum 2c - total.
+    as_far = sum((counts >> (c * slot)) & mask for c in range(total + 1) if abs(2 * c - total) >= observed)
+    return as_far / (1 << len(moving))
+
+
+def exact_test_power(
+    cases: int,
+    runs: int,
+    baseline: float,
+    gain: float,
+    seed: int = 0,  # pragma: no mutate
+    experiments: int = 500,  # pragma: no mutate
+) -> float:
+    """The share of simulated suites in which the sign-flip test ends in `helps`, for a true gain over `baseline`.
+
+    The same random draws serve every gain, so a larger gain never passes fewer runs and the share only grows.
+    """
+    rng = random.Random(seed)
+    with_rate = baseline + gain
+    helped = 0
+    for _ in range(experiments):
+        units = []
+        for _ in range(cases):
+            with_it = sum(rng.random() < with_rate for _ in range(runs))
+            units.append(with_it - sum(rng.random() < baseline for _ in range(runs)))
+        helped += sum(units) > 0 and _sign_flip_p_of_units(units) <= ALPHA
+    return helped / experiments
+
+
+def exact_detectable_difference(cases: int, runs: int, baseline: float = 0.5, power: float = POWER) -> float | None:
+    """`detectable_difference` for the sign-flip test of fewer than `EXACT_UNDER` runs per case, by simulation."""
+    if cases < 1 or runs < 1 or not 0 <= baseline < 1 or not 0 < power < 1:
+        raise ValueError("needs at least one case and one run, a baseline in [0, 1) and a power in (0, 1)")
+    low, high = 0.0, 1 - baseline
+    if cases < MIN_EXACT_CASES or exact_test_power(cases, runs, baseline, high) < power:
+        return None
+    for _ in range(10):  # pragma: no mutate (halving 10 times is past the precision shown)
+        middle = (low + high) / 2
+        low, high = (low, middle) if exact_test_power(cases, runs, baseline, middle) >= power else (middle, high)
+    return high
+
+
+EXACT_SEARCH_LIMIT = 200  # cases past which `exact_cases_for` stops looking
+
+
+def exact_cases_for(gain: float, runs: int, baseline: float = 0.5, power: float = POWER) -> int | None:
+    """`cases_for` for the sign-flip test; None when `EXACT_SEARCH_LIMIT` cases are not enough."""
+    if runs < 1 or not 0 <= baseline < 1 or not 0 < gain <= 1 - baseline or not 0 < power < 1:
+        raise ValueError(
+            "needs at least one run, a baseline in [0, 1), a gain it leaves room for and a power in (0, 1)"
+        )
+
+    def enough(cases: int) -> bool:
+        return exact_test_power(cases, runs, baseline, gain) >= power
+
+    if not enough(EXACT_SEARCH_LIMIT):
+        return None
+    low, high = MIN_EXACT_CASES - 1, EXACT_SEARCH_LIMIT  # `low` is never enough, `high` always is
+    while high - low > 1:
+        middle = (low + high) // 2
+        low, high = (low, middle) if enough(middle) else (middle, high)
+    return high
+
+
 def cases_needed(cases: Paired, power: float = POWER) -> int | None:
     """About how many cases like these would turn the difference they show into a verdict.
 

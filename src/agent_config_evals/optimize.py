@@ -21,7 +21,7 @@ from .evals import TriggerReport, TriggerResult, run_triggers
 from .lint import DESCRIPTION_MAX_CHARS
 from .runner import Runner
 from .spec import Skill, TriggerCase, _frontmatter_block, normalized_prompt, read_frontmatter_lenient
-from .stats import paired_bootstrap, paired_bootstrap_diff_ci, paired_judgement
+from .stats import needs_exact_test, paired_bootstrap, paired_bootstrap_diff_ci, paired_judgement
 
 Proposer = Callable[[str], tuple[str, float]]  # prompt -> (reply text, cost in USD)
 
@@ -134,14 +134,26 @@ class OptimizeResult:
         pairs = self._pairs()
         return None if pairs is None else paired_bootstrap_diff_ci(pairs, seed=self.seed)
 
-    @property
-    def verdict(self) -> str | None:
-        """From the interval, or from the exact test when a prompt has fewer than three runs."""
+    def judged(self) -> tuple[str, float] | None:
+        """(verdict, p-value): from the interval, or from the exact test when a prompt has fewer than three runs."""
         pairs = self._pairs()
         if pairs is None:
             return None
         observed, replicates = paired_bootstrap(pairs, seed=self.seed)
-        return paired_judgement(pairs, observed, replicates, self.seed)[0]
+        return paired_judgement(pairs, observed, replicates, self.seed)
+
+    @property
+    def verdict(self) -> str | None:
+        judged = self.judged()
+        return None if judged is None else judged[0]
+
+    @property
+    def exact_test(self) -> bool:
+        return needs_exact_test(self._pairs() or [])
+
+    @property
+    def pairs(self) -> int:
+        return len(self._pairs() or [])
 
     @property
     def dev_all_errored(self) -> bool:
@@ -175,6 +187,8 @@ class OptimizeResult:
                     "ci95_low": interval[1],
                     "ci95_high": interval[2],
                     "method": "percentile bootstrap over test prompts, paired, runs resampled inside each prompt",
+                    "test": "exact paired sign-flip over prompts" if self.exact_test else "bootstrap interval",
+                    "p_value": (self.judged() or ("", None))[1],
                 },
                 "verdict": self.verdict,
             },

@@ -313,6 +313,9 @@ def test_report_values(weak_skill: Skill, monkeypatch: pytest.MonkeyPatch) -> No
         "ci95_low": low,
         "ci95_high": high,
         "method": "",
+        # Two runs per prompt and 5 prompts: the exact test decides.
+        "test": "exact paired sign-flip over prompts",
+        "p_value": 0.125,
     }
     assert low != high
     assert data["test"]["original"]["correct"] == 2 and data["test"]["original"]["total"] == 10
@@ -357,7 +360,8 @@ OPTIMIZE_KEYS = {
     "candidates[].proposer_cost_usd", "candidates[].dev", "test", "test.original", "test.original.correct",
     "test.original.total", "test.original.report", "test.winner", "test.winner.correct", "test.winner.total",
     "test.winner.report", "test.difference", "test.difference.value", "test.difference.ci95_low",
-    "test.difference.ci95_high", "test.difference.method", "test.verdict",
+    "test.difference.ci95_high", "test.difference.method", "test.difference.test", "test.difference.p_value",
+    "test.verdict",
 }  # fmt: skip
 
 

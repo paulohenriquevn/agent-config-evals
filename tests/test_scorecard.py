@@ -743,6 +743,34 @@ def unclear_obey(verdict: str = "no clear difference", **difference: Any) -> Any
                 "files of the run"
             ),
         ),
+        # Judged by the exact test: an interval above zero is not a verdict taken back.
+        (
+            {
+                "value": 1.0,
+                "ci95_low": 1.0,
+                "ci95_high": 1.0,
+                "paired_cases": 5,
+                "test": "exact paired sign-flip over cases",
+                "p_value": 0.0625,
+                "p_value_holm": 0.125,
+                "cases_needed": 6,
+            },
+            "a difference of +100% is not clear with 5 cases; about 6 would settle it",
+        ),
+        (
+            {
+                "value": 1.0,
+                "ci95_low": 1.0,
+                "paired_cases": 6,
+                "test": "exact paired sign-flip over cases",
+                "p_value": 0.03125,
+                "p_value_holm": 0.09375,
+            },
+            (
+                "a difference of +100% in 6 cases is clear alone and does not survive the adjustment for the other "
+                "files of the run"
+            ),
+        ),
         (
             {"value": 0.33, "ci95_low": 0.06, "paired_cases": 6, "p_value_holm": None, "cases_needed": 9},
             "a difference of +33% is not clear with 6 cases; about 9 would settle it",

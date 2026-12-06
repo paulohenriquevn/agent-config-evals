@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from agent_config_evals import __version__
+from agent_config_evals import __version__, stats
 from agent_config_evals.agent_config import AgentConfig, load_agent_config
-from agent_config_evals.cli import _config, above_alpha, build_parser, main, obey_exit_code, print_obey
+from agent_config_evals.cli import _config, above_alpha, build_parser, main, obey_exit_code, print_compare, print_obey
 from agent_config_evals.evals import run_obey
 from agent_config_evals.runner import ClaudeRunner, RunConfig
 from agent_config_evals.spec import Check, OutcomeCase, load_suite, validate_suite
@@ -775,3 +775,53 @@ def test_with_three_runs_per_case_the_report_names_the_interval_as_the_test(conf
     report = run_obey(config, [branch_case("a")], FakeConfigRunner(), None, n=3)
 
     assert report.to_dict()["artifacts"][0]["difference"]["test"] == "bootstrap interval"
+
+
+class ObeysOnlyWithTheFile(FakeConfigRunner):
+    def run_config(self, prompt: str, config: AgentConfig, without: str | None = None, *args: Any) -> RunRecord:
+        return bash("git switch -c x" if without is None else "git checkout -b x")
+
+
+def test_with_one_run_the_adjustment_is_on_the_exact_test_and_not_on_the_interval(tmp_path: Path) -> None:
+    rules = [f".claude/rules/{name}.md" for name in ("a", "b", "c")]
+    config = load_agent_config(write(tmp_path / "three", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
+
+    def perfect(cases: int) -> list[OutcomeCase]:
+        return [branch_case(f"{rule}-{index}", rule) for rule in rules for index in range(cases)]
+
+    # Five perfect cases: the interval is [+100%, +100%], and the exact test gives no verdict to take back.
+    five = run_obey(config, perfect(5), ObeysOnlyWithTheFile(), None, n=1)
+    assert [(a.verdict, a.adjusted_away, a.p_value_holm) for a in five.artifacts] == [
+        ("no clear difference", False, 3 * 2 / 32)
+    ] * 3
+    # Six: each is clear alone at 2/64, and three of them together are not.
+    six = run_obey(config, perfect(6), ObeysOnlyWithTheFile(), None, n=1)
+    assert [(a.verdict, a.adjusted_away, a.p_value_holm) for a in six.artifacts] == [
+        ("no clear difference", True, 3 * 2 / 64)
+    ] * 3
+    # Eight: 3 * 2/256 is under 5%.
+    eight = run_obey(config, perfect(8), ObeysOnlyWithTheFile(), None, n=1)
+    assert [a.verdict for a in eight.artifacts] == ["helps"] * 3
+
+
+def test_with_one_run_an_unclear_difference_asks_for_six_cases_at_least(config: AgentConfig) -> None:
+    cases = [branch_case(str(index)) for index in range(4)]
+    artifact = run_obey(config, cases, ObeysOnlyWithTheFile(), None, n=1).artifacts[0]
+
+    # Four cases that agree: the estimate from their spread is under 6, and so is one more than they are.
+    assert (artifact.verdict, artifact.p_value()) == ("no clear difference", 2 / 16)
+    assert stats.cases_needed(artifact.paired()) < 5
+    assert artifact.cases_needed() == 6
+
+
+def test_compare_says_when_the_verdict_is_from_the_exact_test(
+    config: AgentConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = run_obey(config, [branch_case(str(index)) for index in range(6)], ObeysOnlyWithTheFile(), None, n=1)
+
+    print_compare(report.artifacts[0])
+
+    assert capsys.readouterr().out.splitlines()[-2] == (
+        "fewer than 3 runs per case: the verdict is from an exact sign-flip test over 6 case(s), p = 0.0312; "
+        "the interval is too narrow to judge by"
+    )
