@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
 ### Added
 
 - `obey <suite> --config <dir>` measures an agent configuration: `CLAUDE.md`, `AGENTS.md`, rules, subagents and skills, read from a project root or from a directory shaped like `~/.claude`. Each case names the `artifact` it tests, and runs with the whole configuration and with the configuration minus that file. The report gives, per artifact, how often it was followed with a 95% interval, the rate without it, the paired difference and the verdict, and the exit code follows `compare`, decided by the worst artifact. `validate <suite> --config <dir>` checks a suite without running it. (#62)
@@ -148,7 +150,8 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.2...v0.7.0
