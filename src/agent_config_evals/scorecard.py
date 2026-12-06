@@ -123,9 +123,7 @@ def _measurements(
             about = (target["kind"], target["target"])
             key = ("agent", target["target"]) if target["kind"] == "agent" else item_key(target["target"], agents)
             # `route` writes one check per prompt, in the order of the prompts.
-            checks = [
-                c for p, c in zip(data["prompts"], suite.checks, strict=True) if (p["kind"], p["target"]) == about
-            ]
+            checks = [suite.checks[i] for i, p in enumerate(data["prompts"]) if (p["kind"], p["target"]) == about]
             yield key, _reached(target.get("precision"), target.get("recall")), {"missed": _missed(checks)}
 
 
@@ -154,7 +152,7 @@ def build_scorecard(
     loaded: dict[tuple[str, str], int] = {}
     if config is not None:
         for file, _, chars in always_loaded(config):
-            loaded[item_key(file, agents)] = loaded.get(item_key(file, agents), 0) + chars
+            loaded[item_key(file, agents)] = chars
         artifacts = set(config.artifacts())
         for artifact in sorted(artifacts):
             key = item_key(artifact, agents)

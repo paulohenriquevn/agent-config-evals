@@ -38,7 +38,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 877 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 888 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 

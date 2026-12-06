@@ -672,3 +672,26 @@ def test_the_lines_of_actions_name_only_what_there_is_to_do_now() -> None:
         "  improve  memory CLAUDE.md  score 75 is under 90",
     ]
     assert action_lines([]) == []
+
+
+def test_an_issue_about_a_file_that_is_no_item_of_the_configuration_changes_nothing(tmp_path: Path) -> None:
+    config = load_agent_config(write(tmp_path, {"CLAUDE.md": "Memory.\n"}))
+    stray = LintIssue("error", "stray", "about a file the configuration does not have", ("docs/notes.md",))
+
+    assert build_scorecard([], config, [stray]) == [Item("memory", "CLAUDE.md", {"lint": 100.0}, context_chars=8)]
+
+
+def test_a_file_under_agents_that_defines_no_subagent_is_skipped_and_the_next_one_is_read(tmp_path: Path) -> None:
+    config = load_agent_config(
+        write(
+            tmp_path,
+            {
+                ".claude/agents/a-broken.md": "---\nname: [unclosed\n",
+                ".claude/agents/b-reviewer.md": agent_file("reviewer"),
+                ".claude/rules/c-rule.md": "---\nname: not-an-agent\n---\nRule.\n",
+                "CLAUDE.md": "Memory.\n",
+            },
+        )
+    )
+
+    assert config.agents() == [("reviewer", ".claude/agents/b-reviewer.md")]

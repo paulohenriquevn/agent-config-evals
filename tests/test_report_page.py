@@ -305,6 +305,9 @@ def test_a_check_with_nothing_to_draw_has_an_empty_cell() -> None:
         '<div class="viz"><div class="pair"><span>With</span><span class="track" title="with it: 50% of runs passed">'
         '<span class="fill" style="width:50.0%"></span></span><b>50%</b></div></div></li>'
     ) in no_baseline
+    no_difference = compare("not measured", 0.5, arm(0.25))
+    no_difference.checks[0].properties.pop("difference", None)
+    assert "<b>25%</b></div></div></li>" in to_html([no_difference])
 
 
 def test_a_report_with_a_failure_or_an_error_starts_open_and_a_clean_one_folded() -> None:
@@ -320,6 +323,49 @@ def test_a_report_with_a_failure_or_an_error_starts_open_and_a_clean_one_folded(
 
     assert '<details class="report">\n' in clean and '<details class="report">\n' in skipped
     assert '<details class="report" open>\n' in failing and '<details class="report" open>\n' in errored
+
+
+@pytest.mark.parametrize(
+    ("stamp", "shown"),
+    [
+        ("2026-12-05T14:37", "2026-12-05 14:37"),
+        ("2026-12-05T14:3", "2026-12-05T14:3"),
+        ("yesterdayT10:00:00", "yesterdayT10:00:00"),
+        ("2026-12-05T10:00:00T", "2026-12-05 10:00"),
+    ],
+)
+def test_only_a_stamp_with_a_date_and_a_time_is_shortened(stamp: str, shown: str) -> None:
+    page = to_html([route(meta={"command": "route", "created_at": stamp})])
+
+    assert fact(page, "measured") == shown
+
+
+def test_two_versions_and_two_warnings_are_each_shown_whole() -> None:
+    old = route(meta={"command": "route", "claude_cli": "2.1.0"})
+    new = route(meta={"command": "route", "claude_cli": "2.2.0"})
+
+    page = to_html([old, new, old], ITEMS, warnings=["first", "second"])
+
+    assert fact(page, "claude code") == "2.1.0, 2.2.0"
+    assert '<p class="notice">warning: first</p>\n<p class="notice">warning: second</p>\n<div class="scroll">' in page
+
+
+def test_a_share_past_the_whole_fills_the_track_and_no_more() -> None:
+    page = to_html([compare("helps", 1.5, arm(0.0))])
+
+    assert 'title="with it: 150% of runs passed"><span class="fill" style="width:100.0%"></span>' in page
+
+
+def test_an_average_on_the_line_is_not_under_it() -> None:
+    cell = fact(to_html([], ITEMS[:1], 280 / 3), "score")
+
+    assert cell is not None and cell.startswith("<span><b>93</b>")
+
+
+def test_without_a_report_the_page_says_so_once_and_cleanly() -> None:
+    page = to_html([], ITEMS)
+
+    assert '</h2>\n<p class="empty">no stored report was read</p>\n\n</section>' in page
 
 
 def test_the_dates_are_shortened_and_a_range_is_shown_only_when_there_is_one() -> None:
