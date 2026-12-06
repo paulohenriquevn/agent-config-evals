@@ -6,6 +6,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
+### Added
+
+- `obey <suite> --config <dir>` measures an agent configuration: `CLAUDE.md`, `AGENTS.md`, rules, subagents and skills, read from a project root or from a directory shaped like `~/.claude`. Each case names the `artifact` it tests, and runs with the whole configuration and with the configuration minus that file. The report gives, per artifact, how often it was followed with a 95% interval, the rate without it, the paired difference and the verdict, and the exit code follows `compare`, decided by the worst artifact. `validate <suite> --config <dir>` checks a suite without running it. (#62)
+- Checks on what a run did and on the files it left, for `compare`, `regrade` and `obey`: `command` and `not_command` (a regex over every Bash command), `tool` and `not_tool` (a tool the agent called), `file_exists` and `file_regex` (a file in the run's working directory). Reports store the input of every tool call and the files the checks read, so `regrade` can grade them again. (#62)
+- `route <suite> --config <dir>` measures whether a prompt reaches the part of the configuration written for it. `routing.yaml` lists prompts that name a subagent (`agent`) or a memory file or rule (`loads`) and say whether the prompt should reach it. The report gives hits per prompt and precision and recall per subagent and per file. Prompts run in a copy of `<suite>/files/`, and `validate <suite> --config <dir>` checks `routing.yaml` without a run. (#64)
+- `lint --config <dir>` checks an agent configuration without a model call. It prints how many characters load in every session (memory files, rules without `paths`, and the descriptions of skills and subagents) and fails when the total is over `--budget`. It reports an `AGENTS.md` next to a `CLAUDE.md`, a rule whose frontmatter is not valid YAML, a subagent without `name` or `description`, two subagents with the same name or with overlapping descriptions, and, with `--repo <dir>`, a rule whose `paths` match no file in that project. (#67)
+
+### Changed
+
+- The project is now `agent-config-evals`: the repository, the package, the import name `agent_config_evals` and the command. The name `skill-evals` on PyPI belongs to another project, and the tool now measures memory files, rules and subagents as well as skills. The entries below this release keep the old name. The environment variable for live tests is `AGENT_CONFIG_EVALS_LIVE`, and the report meta key `skill_evals_version` is now `agent_config_evals_version`. (#70)
+- `--allow-tools` with Bash, Write, Edit or NotebookEdit now confines the run: Bash goes into the Claude Code sandbox, with no network and no writes outside the run's directory, and the file tools refuse to write outside it. The run asks Claude Code to refuse to start where the sandbox is unavailable. `--no-sandbox` restores the old behaviour, for a skill whose commands need the network. (#62)
+- `lint` with no directory and no `--config` now prints `error: give skill directories or --config, one of the two` in place of the argument parser's usage message. The exit code is still 2. (#67)
+
+### Fixed
+
+- The bundled `examples/zebra-probe` loads again. Its case was still named `case.yaml`, which 0.8.0 stopped reading, so every README command on the example exited with 1. (#61)
+
 ## [0.8.1] - 2026-12-03
 
 No changes to the package. This release carries the README update to the default branch.
@@ -131,15 +150,16 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/skill-evals/compare/v0.8.1...HEAD
-[0.8.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.2...v0.7.0
-[0.6.2]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.1...v0.6.2
-[0.6.1]: https://github.com/paulohenriquevn/skill-evals/compare/v0.6.0...v0.6.1
-[0.6.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/paulohenriquevn/skill-evals/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/paulohenriquevn/skill-evals/releases/tag/v0.1.0
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/paulohenriquevn/agent-config-evals/releases/tag/v0.1.0

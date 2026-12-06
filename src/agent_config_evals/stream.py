@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -14,6 +15,12 @@ class RunRecord:
     skill_fired: bool = False
     skills_invoked: list[str] = field(default_factory=list)
     tools_used: list[str] = field(default_factory=list)
+    # Every tool call in order, as {"name": ..., "input": {...}}: what the agent did, not only what it said.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # Files read from the working directory after the run, by relative path; None for one that is not there.
+    captured_files: dict[str, str | None] = field(default_factory=dict)
+    # Memory files and rules that entered the context, as {"path": ..., "reason": ...}, when the run recorded them.
+    instructions_loaded: list[dict[str, str]] = field(default_factory=list)
     final_text: str = ""
     cost_usd: float = 0.0
     num_turns: int = 0
@@ -27,6 +34,22 @@ class RunRecord:
 
     def fired(self, skill_name: str) -> bool:
         return skill_name in self.skills_invoked
+
+    def agents_invoked(self) -> list[str]:
+        """The subagent of every delegation, in order. `Task` is the older name of the `Agent` tool."""
+        return [
+            call["input"]["subagent_type"]
+            for call in self.tool_calls
+            if call["name"] in ("Agent", "Task") and isinstance(call["input"].get("subagent_type"), str)
+        ]
+
+    def commands(self) -> list[str]:
+        """The shell command of every Bash call, in order."""
+        return [
+            call["input"]["command"]
+            for call in self.tool_calls
+            if call["name"] == "Bash" and isinstance(call["input"].get("command"), str)
+        ]
 
 
 def parse_stream(lines: Iterable[str]) -> RunRecord:
@@ -49,6 +72,10 @@ def parse_stream(lines: Iterable[str]) -> RunRecord:
                 if block.get("type") == "tool_use":
                     name = block.get("name", "")
                     record.tools_used.append(name)
+                    tool_input = block.get("input")
+                    record.tool_calls.append(
+                        {"name": name, "input": tool_input if isinstance(tool_input, dict) else {}}
+                    )
                     if name == "Skill":
                         skill = str(block.get("input", {}).get("skill", ""))
                         record.skills_invoked.append(skill)

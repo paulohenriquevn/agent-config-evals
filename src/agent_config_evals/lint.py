@@ -139,6 +139,11 @@ def similarity(a: str, b: str) -> float:
     return dot / norm if norm else 0.0
 
 
+def shared_terms(a: str, b: str) -> list[str]:
+    """Up to eight content words two descriptions have in common."""
+    return sorted(_terms(a).keys() & _terms(b).keys())[:8]
+
+
 def lint(skills: list[Skill], budget: int = DEFAULT_BUDGET_CHARS, overlap: float = DEFAULT_OVERLAP) -> list[LintIssue]:
     issues = []
     seen: dict[str, Path] = {}
@@ -168,7 +173,7 @@ def lint(skills: list[Skill], budget: int = DEFAULT_BUDGET_CHARS, overlap: float
         for b in skills[i + 1 :]:
             score = similarity(a.description, b.description)
             if score >= overlap:
-                shared = sorted(_terms(a.description).keys() & _terms(b.description).keys())[:8]
+                shared = shared_terms(a.description, b.description)
                 issues.append(
                     LintIssue(
                         "warning",

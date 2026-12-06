@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_evals.scaffold import new_skill
-from skill_evals.spec import Skill, load_skill
-from skill_evals.stream import RunRecord
+from agent_config_evals.scaffold import new_skill
+from agent_config_evals.spec import Skill, load_skill
+from agent_config_evals.stream import RunRecord
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

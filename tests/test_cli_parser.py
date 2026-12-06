@@ -6,8 +6,8 @@ import argparse
 
 import pytest
 
-from skill_evals import __version__
-from skill_evals.cli import build_parser
+from agent_config_evals import __version__
+from agent_config_evals.cli import build_parser
 
 RUN_COMMANDS = {
     "triggers": ["triggers", "s"],
@@ -37,7 +37,7 @@ def test_every_command_and_option_has_help() -> None:
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         build_parser().parse_args(["--version"])
-    assert (exc.value.code, capsys.readouterr().out) == (0, f"skill-evals {__version__}\n")
+    assert (exc.value.code, capsys.readouterr().out) == (0, f"agent-config-evals {__version__}\n")
 
 
 def test_a_command_is_required(capsys: pytest.CaptureFixture[str]) -> None:
@@ -96,7 +96,8 @@ def test_typed_options(argv: list[str], expected: dict[str, object]) -> None:
         ["new", "x"],
         ["triggers", "s", "--split", "train"],
         ["compare", "s", "--no-baseline", "--baseline", "old"],
-        ["lint"],
+        ["route", "s"],
+        ["obey", "s"],
     ],
 )
 def test_rejected_arguments(argv: list[str]) -> None:

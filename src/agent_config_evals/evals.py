@@ -8,12 +8,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from typing import Any, TypeVar
 
+from .agent_config import AgentConfig
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
-from .runner import Runner
-from .spec import OutcomeCase, Skill, TriggerCase
+from .runner import ConfigRunner, Runner
+from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
 from .stats import cohen_kappa, paired_bootstrap_diff_ci, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
 from .stream import RunRecord
 
@@ -229,6 +231,8 @@ class ArmResults:
                     "skill_fired": r.run.skill_fired,
                     "skills_invoked": r.run.skills_invoked,
                     "tools_used": r.run.tools_used,
+                    "tool_calls": r.run.tool_calls,
+                    "captured_files": r.run.captured_files,
                     "model": r.run.model,
                     "cost_usd": r.run.cost_usd,
                     "num_turns": r.run.num_turns,
@@ -395,6 +399,14 @@ def _pairwise(
     return result
 
 
+def run_case(runner: Runner, case: OutcomeCase, skill: Skill | None) -> RunRecord:
+    """One agent run of a case. The runner is asked to read files back only when a check needs them."""
+    capture = capture_paths(case)
+    if capture:
+        return runner(case.prompt, skill, case.files, capture)
+    return runner(case.prompt, skill, case.files)
+
+
 def run_compare(
     skill: Skill,
     cases: list[OutcomeCase],
@@ -412,7 +424,7 @@ def run_compare(
         raise ValueError(f"baseline skill is named {baseline_skill.name!r}, expected {skill.name!r}")
     arms = [("with_skill", skill)] + ([("without_skill", baseline_skill)] if baseline else [])
     jobs = [
-        lambda case=case, arm_skill=arm_skill: evaluate_case(case, runner(case.prompt, arm_skill, case.files), judge)
+        lambda case=case, arm_skill=arm_skill: evaluate_case(case, run_case(runner, case, arm_skill), judge)
         for _, arm_skill in arms
         for case in cases
         for _ in range(n)
@@ -436,6 +448,239 @@ def _add_pairwise(report: CompareReport, cases: list[OutcomeCase], pair_judge: P
             report.pairwise.append(_pairwise(case, with_runs, without_runs, pair_judge, workers))
 
 
+# --- route ------------------------------------------------------------------------------------
+
+
+@dataclass
+class RouteResult:
+    case: RouteCase
+    hits: int = 0  # runs where the subagent was called, or the file was loaded
+    runs: int = 0
+    errors: int = 0
+    cost_usd: float = 0.0
+    seen: Counter[str] = field(default_factory=Counter)
+    error_reasons: Counter[str] = field(default_factory=Counter)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "prompt": self.case.prompt,
+            "kind": self.case.kind,
+            "target": self.case.target,
+            "expected": self.case.expected,
+            "hits": self.hits,
+            "runs": self.runs,
+            "rate": rate(self.hits, self.runs),
+            "rate_ci95": _interval_dict(self.hits, self.runs),
+            "seen": dict(self.seen),
+            "errors": self.errors,
+            "error_reasons": dict(self.error_reasons),
+            "cost_usd": self.cost_usd,
+        }
+
+
+def _precision_recall(results: Sequence[RouteResult]) -> tuple[float | None, float | None]:
+    right = sum(r.hits for r in results if r.case.expected)
+    wrong = sum(r.hits for r in results if not r.case.expected)
+    missed = sum(r.runs - r.hits for r in results if r.case.expected)
+    return rate(right, right + wrong), rate(right, right + missed)
+
+
+@dataclass
+class RouteReport:
+    config: str
+    results: list[RouteResult]
+    n: int
+    records: list[RunRecord] = field(default_factory=list, repr=False)
+
+    def targets(self) -> list[tuple[str, str, float | None, float | None]]:
+        """(kind, target, precision, recall) for each subagent or file, in the order they first appear."""
+        keys = dict.fromkeys((r.case.kind, r.case.target) for r in self.results)
+        return [
+            (
+                kind,
+                target,
+                *_precision_recall([r for r in self.results if (r.case.kind, r.case.target) == (kind, target)]),
+            )
+            for kind, target in keys
+        ]
+
+    @property
+    def precision(self) -> float | None:
+        return _precision_recall(self.results)[0]
+
+    @property
+    def recall(self) -> float | None:
+        return _precision_recall(self.results)[1]
+
+    @property
+    def errors(self) -> int:
+        return sum(r.errors for r in self.results)
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(r.cost_usd for r in self.results)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "config": self.config,
+            "n": self.n,
+            "precision": self.precision,
+            "recall": self.recall,
+            "errors": self.errors,
+            "cost_usd": self.cost_usd,
+            "targets": [
+                {"kind": kind, "target": target, "precision": precision, "recall": recall}
+                for kind, target, precision, recall in self.targets()
+            ],
+            "prompts": [r.to_dict() for r in self.results],
+        }
+
+
+def run_route(
+    config: AgentConfig,
+    cases: list[RouteCase],
+    runner: ConfigRunner,
+    n: int,
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
+    files: Path | None = None,
+) -> RouteReport:
+    """Run every prompt with the whole configuration and count the subagent calls and the file loads.
+
+    `files` is a project the prompts work on, copied into every run: a rule with `paths` loads only when
+    the agent reads a file that matches.
+    """
+    jobs = [lambda case=case: runner.run_config(case.prompt, config, None, files) for case in cases for _ in range(n)]
+    records = run_jobs(jobs, workers)
+    results = []
+    for i, case in enumerate(cases):
+        result = RouteResult(case)
+        for record in records[i * n : (i + 1) * n]:
+            result.cost_usd += record.cost_usd
+            if record.is_error:
+                result.errors += 1  # an errored run says nothing about routing
+                result.error_reasons[record.error or "error"] += 1
+                continue
+            result.runs += 1
+            observed = (
+                record.agents_invoked()
+                if case.kind == "agent"
+                else [load["path"] for load in record.instructions_loaded]
+            )
+            result.seen.update(set(observed))
+            result.hits += int(case.target in observed)
+        results.append(result)
+    return RouteReport(str(config.root), results, n, records)
+
+
+# --- obey -------------------------------------------------------------------------------------
+
+# From the worst to the best: one artifact that hurts decides the verdict of the whole configuration.
+_VERDICTS_WORST_FIRST = ("hurts", "no clear difference", "helps")
+
+
+@dataclass
+class ObeyReport:
+    """One comparison per artifact: the whole configuration against the configuration without it."""
+
+    config: str
+    artifacts: list[CompareReport]
+    seed: int
+    n: int
+
+    @property
+    def verdict(self) -> str:
+        verdicts = {artifact.verdict for artifact in self.artifacts}
+        return next(v for v in _VERDICTS_WORST_FIRST if v in verdicts)
+
+    @property
+    def records(self) -> list[RunRecord]:
+        return [record for artifact in self.artifacts for record in artifact.records]
+
+    @property
+    def cost_usd(self) -> float:
+        return sum(artifact.cost_usd for artifact in self.artifacts)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "config": self.config,
+            "seed": self.seed,
+            "n": self.n,
+            "verdict": self.verdict,
+            "cost_usd": self.cost_usd,
+            "artifacts": [_artifact_dict(artifact) for artifact in self.artifacts],
+        }
+
+
+def _artifact_dict(report: CompareReport) -> dict[str, Any]:
+    compared = report.to_dict()
+    followed = report.with_skill.admitted
+    return {
+        "artifact": report.skill,
+        "cases": list(report.case_fingerprints),
+        # Obedience is the pass rate with the artifact installed; an errored run counts as not obeyed.
+        "obeyed": sum(followed),
+        "runs": len(followed),
+        "obedience": rate(sum(followed), len(followed)),
+        "obedience_ci95": _interval_dict(sum(followed), len(followed)),
+        "with_artifact": compared["with_skill"],
+        "without_artifact": compared["without_skill"],
+        "difference": compared["difference"],
+        "verdict": compared["verdict"],
+        "pairwise": compared["pairwise"],
+        "fingerprints": compared["cases"],
+        "cost_usd": compared["cost_usd"],
+    }
+
+
+def run_obey(
+    config: AgentConfig,
+    cases: list[OutcomeCase],
+    runner: ConfigRunner,
+    judge: Judge | None,
+    n: int,
+    seed: int = 0,  # pragma: no mutate (at 10,000 iterations the interval barely moves with the seed)
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
+    pair_judge: PairJudge | None = None,
+) -> ObeyReport:
+    """Run every case with the whole configuration and with the configuration minus the case's artifact.
+
+    The first arm says how often the artifact is followed. The difference between the arms says whether
+    the behaviour depends on the artifact, or the agent does it anyway.
+    """
+    for case in cases:
+        if case.artifact is None:
+            raise ValueError(f"case {case.name}: no artifact")
+        if not config.has(case.artifact):
+            raise ValueError(f"case {case.name}: artifact {case.artifact} is not in the configuration")
+    jobs = [
+        lambda case=case, ablated=ablated: evaluate_case(
+            case,
+            runner.run_config(case.prompt, config, case.artifact if ablated else None, case.files, capture_paths(case)),
+            judge,
+        )
+        for ablated in (False, True)
+        for case in cases
+        for _ in range(n)
+    ]
+    outcomes = run_jobs(jobs, workers)
+    per_arm = len(cases) * n
+    report = ObeyReport(str(config.root), [], seed, n)
+    for artifact in dict.fromkeys(case.artifact for case in cases if case.artifact is not None):
+        tested = [case for case in cases if case.artifact == artifact]
+        names = {case.name for case in tested}
+        compared = CompareReport(
+            artifact,
+            ArmResults("with_artifact", [r for r in outcomes[:per_arm] if r.case in names]),
+            ArmResults("without_artifact", [r for r in outcomes[per_arm:] if r.case in names]),
+            seed,
+            n,
+        )
+        compared.case_fingerprints = {case.name: case_fingerprint(case) for case in tested}
+        _add_pairwise(compared, tested, pair_judge, workers)
+        report.artifacts.append(compared)
+    return report
+
+
 # --- regrade ----------------------------------------------------------------------------------
 
 
@@ -453,6 +698,8 @@ def _stored_run(run: dict[str, Any]) -> RunRecord:
         skill_fired=bool(run.get("skill_fired")),
         skills_invoked=list(run.get("skills_invoked") or []),
         tools_used=list(run.get("tools_used") or []),
+        tool_calls=list(run.get("tool_calls") or []),
+        captured_files=dict(run.get("captured_files") or {}),
         model=run.get("model") or "",
         num_turns=run.get("num_turns") or 0,
         input_tokens=run.get("input_tokens") or 0,
@@ -488,11 +735,23 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
             raise RegradeError(
                 f"the arms have a different number of runs for: {', '.join(uneven)}; the report is incomplete"
             )
+    # Reports before 0.9.0 kept tool names only; a check on commands or files would grade an empty record.
+    unrecorded = [
+        name
+        for name in names
+        if any(check.is_on_run for check in current[name].checks)
+        and any("tool_calls" not in run for arm in arms if arm for run in arm["runs"] if run["case"] == name)
+    ]
+    if unrecorded:
+        raise RegradeError(
+            f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before version 0.9.0), "
+            "so checks on commands, tools and files cannot grade it; run compare again"
+        )
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
             raise RegradeError(
-                "the report has no case fingerprints (written before skill-evals 0.5.0) and the evals changed "
+                "the report has no case fingerprints (written before version 0.5.0) and the evals changed "
                 "since, so the stored answers may answer different prompts"
             )
         return

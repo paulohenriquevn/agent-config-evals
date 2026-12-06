@@ -44,13 +44,36 @@ def build_meta(
 ) -> dict[str, Any]:
     return {
         "command": command,
-        "skill_evals_version": __version__,
+        "agent_config_evals_version": __version__,
         "claude_cli": cli,
         "models": sorted({r.model for r in records if r.model}),
         "skill_sha256": tree_hash(skill_dir, include_evals=False),
         "evals_sha256": tree_hash(skill_dir, include_evals=True),
         "neighbours": sorted(neighbours),
         "memory_sha256": None if memory is None else hashlib.sha256(memory.encode()).hexdigest(),
+        "n": n,
+        "seed": seed,
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+
+
+def build_config_meta(
+    command: str,
+    config_sha256: str,
+    suite_dir: Path,
+    records: Iterable[RunRecord],
+    cli: str,
+    n: int,
+    seed: int | None,
+) -> dict[str, Any]:
+    """The receipt of a run on an agent configuration: what was tested, with which cases, on what."""
+    return {
+        "command": command,
+        "agent_config_evals_version": __version__,
+        "claude_cli": cli,
+        "models": sorted({r.model for r in records if r.model}),
+        "config_sha256": config_sha256,
+        "suite_sha256": dir_hash(suite_dir),
         "n": n,
         "seed": seed,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),

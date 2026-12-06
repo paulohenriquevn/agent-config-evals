@@ -14,15 +14,27 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import yaml
 
 SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SKILL_NAME_MAX_LENGTH = 64
-CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex", "rubric")
+# Checks on the final answer that need no model.
 DETERMINISTIC_CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex")
+# Checks on what the run did: its Bash commands and the tools it called.
+TRAJECTORY_CHECK_TYPES = ("command", "not_command", "tool", "not_tool")
+# Checks on the files the run left in its working directory.
+WORKSPACE_CHECK_TYPES = ("file_exists", "file_regex")
+RUN_CHECK_TYPES = TRAJECTORY_CHECK_TYPES + WORKSPACE_CHECK_TYPES
+CHECK_TYPES = (*DETERMINISTIC_CHECK_TYPES, "rubric", *RUN_CHECK_TYPES)
+# Check types whose value is a regular expression.
+REGEX_CHECK_TYPES = ("regex", "not_regex", "command", "not_command", "file_regex")
 CASE_KEYS = ("prompt", "checks", "preference", "reference", "known_good", "known_bad", "split")
+# A case of a configuration suite also names the file it tests.
+SUITE_CASE_KEYS = (*CASE_KEYS, "artifact")
+# In a case's files/, these would survive in the arm that runs without the artifact.
+CONFIG_FIXTURE_NAMES = (".claude", "AGENTS.md", "CLAUDE.md")
 # dev is what you iterate on; test is held back to check that a change generalizes.
 SPLITS = ("dev", "test")
 DEFAULT_SPLIT = "dev"
@@ -66,10 +78,16 @@ class TriggerCase:
 class Check:
     type: str
     value: str
+    path: str | None = None  # the file a workspace check reads, relative to the run's working directory
 
     @property
     def is_deterministic(self) -> bool:
+        """True for a check the final answer alone decides, which is what known answers can be graded with."""
         return self.type in DETERMINISTIC_CHECK_TYPES
+
+    @property
+    def is_on_run(self) -> bool:
+        return self.type in RUN_CHECK_TYPES
 
 
 def deterministic_check_passes(check: Check, text: str) -> bool:
@@ -96,6 +114,7 @@ class OutcomeCase:
     known_good: str | None = None  # a correct answer: every deterministic check must pass it
     known_bad: tuple[str, ...] = ()  # wrong answers: each must fail a check
     split: str = DEFAULT_SPLIT
+    artifact: str | None = None  # in a configuration suite: the file under test, as the agent sees its path
 
 
 def is_valid_skill_name(name: str) -> bool:
@@ -266,7 +285,7 @@ def _cross_split_duplicates(file: str, prompts: list[tuple[str, str]]) -> list[V
 
 
 CASE_FILE = "outcome.yaml"
-# The name skill-evals read before 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case,
+# The name agent-config-evals read before 0.8.0. `claude plugin eval` loads every evals/**/case.yaml as its own case,
 # so a case.yaml here may belong to that suite and is never read.
 LEGACY_CASE_FILE = "case.yaml"
 
@@ -285,7 +304,46 @@ def legacy_case_files(skill_dir: Path) -> list[Path]:
     )
 
 
-def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
+class ConfigArtifacts(Protocol):
+    """What a suite needs from the configuration it tests: whether an artifact is in it, and the ones that are."""
+
+    def has(self, artifact: str) -> bool: ...
+    def artifacts(self) -> list[str]: ...
+
+
+def validate_suite(suite_dir: Path, config: ConfigArtifacts | None) -> list[ValidationIssue]:
+    """Every problem in a configuration suite. With `config`, each artifact must be in that configuration."""
+    return _validate_cases(suite_dir / "cases", in_suite=True, config=config)
+
+
+def _validate_artifact(path: Path, data: dict[str, Any], config: ConfigArtifacts | None) -> list[ValidationIssue]:
+    artifact = data.get("artifact")
+    issues = []
+    if not isinstance(artifact, str) or not artifact.strip():
+        issues.append(ValidationIssue(str(path), "artifact", "missing: the configuration file this case tests"))
+    elif config is not None and not config.has(artifact):
+        issues.append(
+            ValidationIssue(
+                str(path),
+                "artifact",
+                f"{artifact} is not in the configuration; it has {', '.join(config.artifacts())}",
+            )
+        )
+    carried = [name for name in CONFIG_FIXTURE_NAMES if (path.parent / "files" / name).exists()]
+    if carried:
+        issues.append(
+            ValidationIssue(
+                str(path),
+                "files",
+                f"holds {', '.join(carried)}: configuration belongs in --config, where each arm controls it",
+            )
+        )
+    return issues
+
+
+def _validate_cases(
+    cases_dir: Path, in_suite: bool = False, config: ConfigArtifacts | None = None
+) -> list[ValidationIssue]:
     files = case_files(cases_dir)
     if not files:
         return [ValidationIssue(str(cases_dir), "cases", f"needs at least one <case-name>/{CASE_FILE}")]
@@ -300,11 +358,12 @@ def _validate_cases(cases_dir: Path) -> list[ValidationIssue]:
         if not isinstance(data, dict):
             issues.append(ValidationIssue(str(path), "root", "must be a mapping with prompt and checks"))
             continue
+        keys = SUITE_CASE_KEYS if in_suite else CASE_KEYS
         for key in data:
-            if key not in CASE_KEYS:
-                issues.append(
-                    ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(CASE_KEYS)}")
-                )
+            if key not in keys:
+                issues.append(ValidationIssue(str(path), str(key), f"unknown key, expected one of {', '.join(keys)}"))
+        if in_suite:
+            issues.extend(_validate_artifact(path, data, config))
         if not str(data.get("prompt", "")).strip():
             issues.append(ValidationIssue(str(path), "prompt", "missing"))
         if data.get("split", DEFAULT_SPLIT) not in SPLITS:
@@ -339,8 +398,24 @@ def _non_empty_string(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _parse_checks(items: list[dict[str, str]]) -> list[Check]:
-    return [Check(type=k, value=v) for item in items for k, v in item.items()]
+def _parse_check(kind: str, value: Any) -> Check:
+    if kind == "file_regex":
+        return Check(kind, value["regex"], path=value["path"])
+    return Check(kind, value, path=value if kind == "file_exists" else None)
+
+
+def _parse_checks(items: list[dict[str, Any]]) -> list[Check]:
+    return [_parse_check(k, v) for item in items for k, v in item.items()]
+
+
+def capture_paths(case: OutcomeCase) -> tuple[str, ...]:
+    """The files the case's checks read from the working directory, each once, in the order of the checks."""
+    return tuple(dict.fromkeys(check.path for check in case.checks if check.path is not None))
+
+
+def _is_inside_workdir(path: str) -> bool:
+    parts = Path(path).parts
+    return not Path(path).is_absolute() and ".." not in parts
 
 
 def _validate_known_answers(
@@ -399,13 +474,27 @@ def _validate_check(path: Path, index: int, check: Any) -> list[ValidationIssue]
         return [
             ValidationIssue(str(path), where, f"unknown check type '{kind}', expected one of {', '.join(CHECK_TYPES)}")
         ]
+    if kind == "file_regex":
+        if not isinstance(value, dict) or not set(value) <= {"path", "regex"}:
+            return [ValidationIssue(str(path), f"{where}.{kind}", "must be a mapping with path and regex")]
+        return [
+            issue
+            for key, as_kind in (("path", "file_exists"), ("regex", "regex"))
+            for issue in _validate_check_value(path, f"{where}.{kind}.{key}", as_kind, value.get(key))
+        ]
+    return _validate_check_value(path, f"{where}.{kind}", kind, value)
+
+
+def _validate_check_value(path: Path, where: str, kind: str, value: Any) -> list[ValidationIssue]:
     if not isinstance(value, str) or not value.strip():
-        return [ValidationIssue(str(path), f"{where}.{kind}", "must be a non-empty string")]
-    if kind in ("regex", "not_regex"):
+        return [ValidationIssue(str(path), where, "must be a non-empty string")]
+    if kind in REGEX_CHECK_TYPES:
         try:
             re.compile(value)
         except re.error as exc:
-            return [ValidationIssue(str(path), f"{where}.{kind}", f"invalid regex: {exc}")]
+            return [ValidationIssue(str(path), where, f"invalid regex: {exc}")]
+    if kind == "file_exists" and not _is_inside_workdir(value):
+        return [ValidationIssue(str(path), where, "must be a relative path inside the working directory")]
     return []
 
 
@@ -442,8 +531,17 @@ def load_triggers(skill_dir: Path) -> list[TriggerCase]:
 
 
 def load_cases(skill_dir: Path) -> list[OutcomeCase]:
+    return _load_cases_in(skill_dir / "evals" / "cases")
+
+
+def load_suite(suite_dir: Path) -> list[OutcomeCase]:
+    """The cases of a configuration suite, which live in <suite>/cases/<name>/outcome.yaml."""
+    return _load_cases_in(suite_dir / "cases")
+
+
+def _load_cases_in(cases_dir: Path) -> list[OutcomeCase]:
     cases = []
-    for path in case_files(skill_dir / "evals" / "cases"):
+    for path in case_files(cases_dir):
         data = _load_yaml(path)
         checks = _parse_checks(data["checks"])
         cases.append(
@@ -457,6 +555,139 @@ def load_cases(skill_dir: Path) -> list[OutcomeCase]:
                 known_good=data.get("known_good"),
                 known_bad=tuple(data.get("known_bad", [])),
                 split=data.get("split", DEFAULT_SPLIT),
+                artifact=data.get("artifact"),
             )
         )
     return cases
+
+
+# --- routing ---------------------------------------------------------------------------------------
+
+ROUTING_FILE = "routing.yaml"
+ROUTE_KINDS = ("agent", "loads")
+ROUTE_KEYS = ("prompt", *ROUTE_KINDS, "expected")
+
+
+@dataclass(frozen=True)
+class RouteCase:
+    prompt: str
+    kind: str  # "agent": a subagent is called; "loads": a memory file or rule enters the context
+    target: str
+    expected: bool
+
+
+class RoutingTargets(Protocol):
+    """What routing needs from the configuration: its subagents, its files, and the ones whose load is reported."""
+
+    def agent_names(self) -> list[str]: ...
+    def artifacts(self) -> list[str]: ...
+    def instruction_files(self) -> list[str]: ...
+
+
+def routing_files(suite_dir: Path) -> Path | None:
+    """The project every routing prompt runs in, <suite>/files, when the suite has one."""
+    files = suite_dir / "files"
+    return files if files.is_dir() else None
+
+
+def has_routing(suite_dir: Path) -> bool:
+    return (suite_dir / ROUTING_FILE).is_file()
+
+
+def load_routing(suite_dir: Path) -> list[RouteCase]:
+    cases = []
+    for item in _load_yaml(suite_dir / ROUTING_FILE):
+        kind = next(k for k in ROUTE_KINDS if k in item)
+        cases.append(RouteCase(str(item["prompt"]), kind, str(item[kind]), bool(item["expected"])))
+    return cases
+
+
+def _validate_route_target(
+    file: str, where: str, kind: str, target: Any, config: RoutingTargets
+) -> list[ValidationIssue]:
+    if not _non_empty_string(target):
+        return [ValidationIssue(file, f"{where}.{kind}", "must be a non-empty string")]
+    if kind == "agent":
+        names = config.agent_names()
+        if target not in names:
+            known = ", ".join(names) or "none"
+            return [
+                ValidationIssue(
+                    file, f"{where}.agent", f"{target} is not a subagent of the configuration; it has {known}"
+                )
+            ]
+        return []
+    if target == "AGENTS.md" and target in config.artifacts():
+        return [
+            ValidationIssue(
+                file, f"{where}.loads", "Claude Code reports no load for AGENTS.md, so it cannot be measured here"
+            )
+        ]
+    files = config.instruction_files()
+    if target not in files:
+        known = ", ".join(files) or "none"
+        return [
+            ValidationIssue(
+                file,
+                f"{where}.loads",
+                f"{target} is not a memory file or rule of the configuration; it has {known}",
+            )
+        ]
+    return []
+
+
+def validate_routing(suite_dir: Path, config: RoutingTargets) -> list[ValidationIssue]:
+    """Every problem in a suite's routing.yaml, checked against the configuration it routes in."""
+    path = suite_dir / ROUTING_FILE
+    file = str(path)
+    if not path.is_file():
+        return [ValidationIssue(file, "file", f"{ROUTING_FILE} not found")]
+    try:
+        data = _load_yaml(path)
+    except SpecError as exc:
+        return [ValidationIssue(file, "yaml", str(exc))]
+    if not isinstance(data, list) or not data:
+        return [ValidationIssue(file, "root", "must be a non-empty list of {prompt, agent or loads, expected}")]
+    issues: list[ValidationIssue] = []
+    carried = [name for name in CONFIG_FIXTURE_NAMES if (suite_dir / "files" / name).exists()]
+    if carried:
+        issues.append(
+            ValidationIssue(
+                str(suite_dir / "files"), "files", f"holds {', '.join(carried)}: configuration belongs in --config"
+            )
+        )
+    expected_by_target: dict[tuple[str, str], set[bool]] = {}
+    for i, item in enumerate(data):
+        where = f"[{i}]"
+        if not isinstance(item, dict):
+            issues.append(ValidationIssue(file, where, "must be a mapping"))
+            continue
+        found = len(issues)
+        for key in item:
+            if key not in ROUTE_KEYS:
+                issues.append(
+                    ValidationIssue(file, f"{where}.{key}", f"unknown key, expected one of {', '.join(ROUTE_KEYS)}")
+                )
+        if not _non_empty_string(item.get("prompt")):
+            issues.append(ValidationIssue(file, f"{where}.prompt", "missing"))
+        kinds = [k for k in ROUTE_KINDS if k in item]
+        if len(kinds) != 1:
+            issues.append(ValidationIssue(file, where, f"needs exactly one of {', '.join(ROUTE_KINDS)}"))
+            continue
+        (kind,) = kinds
+        issues.extend(_validate_route_target(file, where, kind, item[kind], config))
+        if not isinstance(item.get("expected"), bool):
+            issues.append(ValidationIssue(file, f"{where}.expected", "must be true or false"))
+        if len(issues) == found:
+            expected_by_target.setdefault((kind, item[kind]), set()).add(item["expected"])
+    if not issues:
+        # Without a prompt that should not hit, precision has nothing to count; without one that should, recall.
+        for (_, target), seen in expected_by_target.items():
+            for wanted in (True, False):
+                if wanted not in seen:
+                    issues.append(
+                        ValidationIssue(
+                            file, "expected", f"{target} needs at least one prompt with expected: {str(wanted).lower()}"
+                        )
+                    )
+    return issues

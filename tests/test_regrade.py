@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from skill_evals.cli import main
-from skill_evals.evals import RegradeError, run_compare, run_regrade
-from skill_evals.receipt import build_meta
-from skill_evals.scaffold import new_skill
-from skill_evals.spec import Skill, load_cases, load_skill
-from skill_evals.stream import RunRecord
+from agent_config_evals.cli import main
+from agent_config_evals.evals import RegradeError, run_compare, run_regrade
+from agent_config_evals.receipt import build_meta
+from agent_config_evals.scaffold import new_skill
+from agent_config_evals.spec import Skill, load_cases, load_skill
+from agent_config_evals.stream import RunRecord
 
 from .conftest import FakeRunner
 
