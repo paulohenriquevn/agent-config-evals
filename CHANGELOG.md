@@ -24,7 +24,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
-- An interval that ends at zero no longer reads as `helps` or `hurts`: the limit could come out as 1.4e-17 through floating point, and the verdict took that for a difference. (#84)
+- An interval that ends at zero no longer reads as `helps` or `hurts`: the limit could come out as 1.4e-17 through floating point, and the verdict took that for a difference. Cases that cancel out now report a difference of exactly 0. (#84)
 
 ## [0.9.0] - 2026-12-06
 

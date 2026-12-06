@@ -78,7 +78,7 @@ from .spec import (
     validate_routing,
     validate_suite,
 )
-from .stats import POWER, cases_for, detectable_difference
+from .stats import ALPHA, POWER, cases_for, detectable_difference
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
@@ -474,6 +474,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return _report_exit(report)
 
 
+def above_alpha(p_value: float | None) -> str:
+    """A p-value above 0.05 with the digits that show it: three, or four when three would read 0.050."""
+    if p_value is None:
+        return "not known"
+    return f"{p_value:.3f}" if round(p_value, 3) > ALPHA else f"{p_value:.4f}"
+
+
 def print_obey(report: ObeyReport) -> None:
     for artifact in report.artifacts:
         with_it, without_it = artifact.with_skill, artifact.without_skill
@@ -494,7 +501,7 @@ def print_obey(report: ObeyReport) -> None:
         if artifact.adjusted_away:
             print(
                 f"    the interval alone is clear; after Holm's adjustment for the {len(report.artifacts)} "
-                f"artifacts of this run the p-value is {artifact.p_value_holm:.3f}, above 0.05"
+                f"artifacts of this run the p-value is {above_alpha(artifact.p_value_holm)}, above 0.05"
             )
         denied = sum(bool(r.run.permission_denials) for arm in (with_it, without_it) for r in arm.results)
         if denied:

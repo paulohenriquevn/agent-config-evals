@@ -11,7 +11,7 @@ import pytest
 
 from agent_config_evals import __version__
 from agent_config_evals.agent_config import AgentConfig, load_agent_config
-from agent_config_evals.cli import _config, build_parser, main, obey_exit_code, print_obey
+from agent_config_evals.cli import _config, above_alpha, build_parser, main, obey_exit_code, print_obey
 from agent_config_evals.evals import run_obey
 from agent_config_evals.runner import ClaudeRunner, RunConfig
 from agent_config_evals.spec import Check, OutcomeCase, load_suite, validate_suite
@@ -705,3 +705,32 @@ def test_obey_requires_a_configuration(capsys: pytest.CaptureFixture[str]) -> No
 
     assert stopped.value.code == 2
     assert "the following arguments are required: --config" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("p_value", "text"), [(0.098, "0.098"), (0.0506, "0.051"), (0.0502, "0.0502"), (None, "not known")]
+)
+def test_a_p_value_above_the_line_is_printed_with_the_digits_that_show_it(p_value: float | None, text: str) -> None:
+    assert above_alpha(p_value) == text
+
+
+def test_cases_that_cancel_out_get_no_estimate_of_cases(
+    config: AgentConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    passes = {"up": (3, 2), "down": (1, 2)}
+
+    class CancelsOut(FakeConfigRunner):
+        """One case gains a run with the file and the other loses one, so the difference is zero."""
+
+        def run_config(self, prompt: str, config: AgentConfig, without: str | None = None, *args: Any) -> RunRecord:
+            self.calls.append((prompt, without))
+            turn = sum(1 for seen in self.calls if seen == (prompt, without))
+            wanted = next(count for name, count in passes.items() if name in prompt)[0 if without is None else 1]
+            return bash("git switch -c x" if turn <= wanted else "git checkout -b x")
+
+    report = run_obey(config, [branch_case("up"), branch_case("down")], CancelsOut(), None, n=3)
+    print_obey(report)
+
+    difference = report.to_dict()["artifacts"][0]["difference"]
+    assert (difference["value"], difference["cases_needed"]) == (0.0, None)
+    assert "would settle" not in capsys.readouterr().out
