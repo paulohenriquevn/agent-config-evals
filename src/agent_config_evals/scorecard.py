@@ -47,6 +47,7 @@ class Item:
     verdict: str | None = None  # what the last `obey` or `compare` concluded about it
     missed: int = 0  # prompts of the last `route` or `triggers` about it that failed their check
     context_chars: int | None = None  # what it loads in every session. None without a configuration.
+    unclear: str = ""  # with a verdict of no clear difference: what the runs showed and what would settle it
 
     @property
     def measured(self) -> bool:
@@ -128,7 +129,21 @@ def _measurements(
 
 
 def _verdict(outcome: dict[str, Any]) -> dict[str, Any]:
-    return {"verdict": outcome.get("verdict")}
+    return {"verdict": outcome.get("verdict"), "unclear": _unclear(outcome)}
+
+
+def _unclear(outcome: dict[str, Any]) -> str:
+    """Why there is no verdict, from what the report holds. Empty for a report written before 0.10.0."""
+    difference = outcome.get("difference") or {}
+    cases = difference.get("paired_cases")
+    if outcome.get("verdict") != "no clear difference" or not cases:
+        return ""
+    in_cases = f"{cases} case{'' if cases == 1 else 's'}"
+    if not difference["value"]:
+        return f"the same pass rate with it and without it in {in_cases}"
+    shown = f"a difference of {difference['value']:+.0%} is not clear with {in_cases}"
+    needed = difference.get("cases_needed")
+    return f"{shown}; about {needed} would settle it" if needed else shown
 
 
 def _lint_dimension(issues: Sequence[LintIssue]) -> float:
@@ -260,7 +275,7 @@ def advise(item: Item, min_score: float | None = None) -> tuple[str, str]:
     if reasons:
         return "improve", "; ".join(reasons)
     if item.verdict == "no clear difference":
-        return "retest", f"no difference found with it or without it{_cost(item)}"
+        return "retest", f"{item.unclear or 'no difference found with it or without it'}{_cost(item)}"
     if not item.measured:
         return "measure", "no eval covers it"
     return "keep", "measured, and nothing against it"

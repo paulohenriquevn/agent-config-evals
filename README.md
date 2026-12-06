@@ -35,10 +35,12 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 ## Why the numbers hold up
 
 - The verdict comes from a paired bootstrap over cases, and `helps` needs the whole 95% interval above zero. An inconclusive result exits with 3, never 0, so CI cannot read it as a pass.
+- The interval is checked against simulated experiments in the test suite. On 2026-12-06, with 3 to 20 cases of 3 runs each, it held the true difference in 95% to 99% of 300 experiments per design.
+- When `obey` judges several files in one run, a verdict has to survive Holm's adjustment across them, so one false verdict stays about as unlikely with ten files as with one.
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 888 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 967 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -279,6 +281,34 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `obey` writes its own report format, and `diff` and `regrade` do not read it yet. It runs `--split test` cases but does not count how often you have looked at them.
 
+### How many cases a verdict needs
+
+A suite with few cases ends in `no clear difference` whatever the file does. `power` says what the cases you have could show, with no model call:
+
+```bash
+agent-config-evals power examples/git-conventions/suite --gain 0.3
+```
+
+```
+  CLAUDE.md  1 case(s) x 3 run(s): too few to show any gain
+    a gain of 30% needs about 20 cases
+assumed: without the file the agent passes 50% of the runs, and a gain counts as shown when 80% of the experiments would end in a verdict
+```
+
+`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 30% or more. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
+
+The estimate assumes runs that differ only by chance. Cases that differ a lot from each other need more, and after a run `obey` and `compare` say so from what they saw. An unclear verdict comes with a line like this one, and with `cases_needed` under `difference` in the report:
+
+```
+    about 63 cases like these would settle a difference of this size; it has 3
+```
+
+On 2026-12-06, five files of a real configuration were measured with Haiku on 2 or 3 drafted cases each. All five ended in `no clear difference`, and the estimates asked for 5 to 27 cases depending on the file.
+
+Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises.
+
+`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one.
+
 ### Which subagent is called, which rule is loaded
 
 `obey` tells you whether a file is followed once it is in the context. `route` tells you whether it got there. A subagent whose description never wins the prompt is never called, and a rule whose `paths` match nothing is never loaded, and neither failure prints an error.
@@ -514,7 +544,7 @@ Next to the score, `report` gives each item one action. It is the first of these
 |---|---|
 | `remove` | the last `obey` or `compare` said `hurts`: the runs without the item did better |
 | `improve` | the item has a lint finding, a prompt about it failed its check in the last `route` or `triggers`, or its score is under `--min-score` |
-| `retest` | the verdict was `no clear difference`: more runs either show an effect or the item can go |
+| `retest` | the verdict was `no clear difference`: the reason says what the runs showed and, when they showed a difference, about how many cases would settle it |
 | `measure` | no eval covers the item |
 | `keep` | the item was measured and none of the rules above applies |
 

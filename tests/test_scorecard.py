@@ -628,6 +628,11 @@ MEASURED = {"followed": 100.0, "effect": 50.0}
             None,
             ("retest", "no difference found with it or without it; it costs 12 chars in every session"),
         ),
+        (
+            Item("rule", "r", MEASURED, verdict="no clear difference", context_chars=12, unclear="what was seen"),
+            None,
+            ("retest", "what was seen; it costs 12 chars in every session"),
+        ),
         (Item("skill", "s", {}), 60, ("measure", "no eval covers it")),
         (
             Item("rule", "r", {"lint": 100.0}, context_chars=4321),
@@ -695,3 +700,43 @@ def test_a_file_under_agents_that_defines_no_subagent_is_skipped_and_the_next_on
     )
 
     assert config.agents() == [("reviewer", ".claude/agents/b-reviewer.md")]
+
+
+# --- why there is no verdict -------------------------------------------------------------------------
+
+
+def unclear_obey(verdict: str = "no clear difference", **difference: Any) -> Any:
+    artifact = {
+        "artifact": "CLAUDE.md",
+        "with_artifact": arm(0.5),
+        "without_artifact": arm(0.5),
+        "difference": {"value": 0.0, "ci95_low": -0.2, "ci95_high": 0.6, **difference},
+        "verdict": verdict,
+    }
+    return suite("obey", artifacts=[artifact])
+
+
+@pytest.mark.parametrize(
+    ("difference", "reason"),
+    [
+        ({"paired_cases": 3}, "the same pass rate with it and without it in 3 cases"),
+        ({"paired_cases": 1}, "the same pass rate with it and without it in 1 case"),
+        (
+            {"value": 0.444, "paired_cases": 3, "cases_needed": 12},
+            "a difference of +44% is not clear with 3 cases; about 12 would settle it",
+        ),
+        ({"value": -0.2, "paired_cases": 1, "cases_needed": None}, "a difference of -20% is not clear with 1 case"),
+        ({"value": 0.3}, "no difference found with it or without it"),
+        ({"value": 0.3, "paired_cases": 0}, "no difference found with it or without it"),
+    ],
+)
+def test_a_retest_says_what_the_runs_showed_and_what_would_settle_it(difference: dict[str, Any], reason: str) -> None:
+    (item,) = build_scorecard([unclear_obey(**difference)])
+
+    assert advise(item) == ("retest", reason)
+
+
+def test_a_report_with_a_verdict_carries_no_reason_for_a_retest() -> None:
+    (item,) = build_scorecard([unclear_obey("helps", value=0.4, paired_cases=3, cases_needed=9)])
+
+    assert item.unclear == "" and advise(item)[0] == "keep"

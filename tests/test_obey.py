@@ -11,7 +11,7 @@ import pytest
 
 from agent_config_evals import __version__
 from agent_config_evals.agent_config import AgentConfig, load_agent_config
-from agent_config_evals.cli import _config, build_parser, main, obey_exit_code
+from agent_config_evals.cli import _config, build_parser, main, obey_exit_code, print_obey
 from agent_config_evals.evals import run_obey
 from agent_config_evals.runner import ClaudeRunner, RunConfig
 from agent_config_evals.spec import Check, OutcomeCase, load_suite, validate_suite
@@ -228,6 +228,78 @@ def test_helps_and_inconclusive_together_are_inconclusive(config: AgentConfig) -
     assert [a["verdict"] for a in report.to_dict()["artifacts"]] == ["helps", "no clear difference"]
     assert report.verdict == "no clear difference"
     assert obey_exit_code(report) == 3
+
+
+class ReversedCases(FakeConfigRunner):
+    """Obeys only with the artifact, except in a case named reversed, where it obeys only without it."""
+
+    def run_config(self, prompt: str, config: AgentConfig, without: str | None = None, *args: Any) -> RunRecord:
+        obeys = (without is None) != prompt.endswith("reversed")
+        return bash("git switch -c x" if obeys else "git checkout -b x")
+
+
+def mostly_obeyed(artifact: str, cases: int = 8) -> list[OutcomeCase]:
+    """Cases about `artifact` where the last one goes the other way."""
+    names = [f"{artifact}-{index}" for index in range(cases - 1)] + [f"{artifact}-reversed"]
+    return [branch_case(name, artifact) for name in names]
+
+
+def test_a_verdict_alone_has_to_survive_the_other_artifacts_judged_with_it(tmp_path: Path) -> None:
+    rules = [f".claude/rules/{name}.md" for name in ("a", "b", "c")]
+    config = load_agent_config(write(tmp_path / "three", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
+
+    alone = run_obey(config, mostly_obeyed(rules[0]), ReversedCases(), None, n=1)
+    together = run_obey(config, [case for rule in rules for case in mostly_obeyed(rule)], ReversedCases(), None, n=1)
+
+    (single,) = alone.to_dict()["artifacts"]
+    assert (single["verdict"], single["difference"]["p_value_holm"]) == ("helps", None)
+    assert single["difference"]["p_value"] == pytest.approx(0.0226, abs=0.006)
+    assert single["difference"]["ci95_low"] > 0
+    for artifact in together.to_dict()["artifacts"]:
+        assert artifact["difference"]["ci95_low"] > 0
+        assert artifact["difference"]["p_value_holm"] == pytest.approx(3 * artifact["difference"]["p_value"])
+        assert artifact["verdict"] == "no clear difference"
+    assert (together.verdict, obey_exit_code(together)) == ("no clear difference", 3)
+
+
+def test_two_clear_artifacts_stay_clear_together(config: AgentConfig) -> None:
+    cases = [branch_case("memory", "CLAUDE.md"), branch_case("style", ".claude/rules/style.md")]
+
+    report = run_obey(config, cases, WorseWithStyleRule(), None, n=2)
+
+    differences = [artifact["difference"] for artifact in report.to_dict()["artifacts"]]
+    assert [d["p_value_holm"] for d in differences] == [0.0002, 0.0002]
+    assert [d["p_value"] for d in differences] == [0.0001, 0.0001]
+
+
+def test_an_unclear_difference_says_about_how_many_cases_would_settle_it(
+    config: AgentConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = run_obey(config, mostly_obeyed("CLAUDE.md", cases=3), ReversedCases(), None, n=1)
+
+    print_obey(report)
+
+    # Differences 1, 1 and -1: mean 1/3, spread 8/9. ((1.96 + 0.8416) * sqrt(8/9) / (1/3)) squared is 62.8.
+    difference = report.to_dict()["artifacts"][0]["difference"]
+    assert (difference["paired_cases"], difference["cases_needed"]) == (3, 63)
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "    about 63 cases like these would settle a difference of this size; it has 3",
+        "verdict: no clear difference  cost $0.0000",
+    ]
+
+
+def test_a_verdict_or_no_difference_at_all_asks_for_no_more_cases(
+    config: AgentConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    helps = run_obey(config, [branch_case()], FakeConfigRunner(), None, n=3)
+    same = run_obey(config, [branch_case()], FakeConfigRunner(obeys_without=True), None, n=3)
+
+    print_obey(helps)
+    print_obey(same)
+
+    assert helps.to_dict()["artifacts"][0]["difference"]["cases_needed"] is None
+    assert same.to_dict()["artifacts"][0]["difference"]["cases_needed"] is None
+    assert "would settle" not in capsys.readouterr().out
 
 
 def test_an_arm_where_every_run_errored_is_an_infrastructure_failure(config: AgentConfig) -> None:

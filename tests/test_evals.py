@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from agent_config_evals.checks import ClaudeJudge, JudgeError, evaluate_case, evaluate_check, parse_verdict
+from agent_config_evals.cli import print_compare
 from agent_config_evals.evals import run_compare, run_triggers
 from agent_config_evals.spec import Check, OutcomeCase, Skill, TriggerCase
 from agent_config_evals.stats import paired_bootstrap_diff_ci
@@ -181,3 +182,20 @@ def test_interval_resamples_cases_not_repetitions(skill: Skill) -> None:
     assert value == pytest.approx(0.5)
     assert low == pytest.approx(0.0)
     assert report.verdict == "no clear difference"
+
+
+def test_compare_says_about_how_many_cases_would_settle_an_unclear_difference(
+    skill: Skill, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def answer(prompt: str, s: Skill | None) -> RunRecord:
+        return RunRecord(final_text="GOOD" if (prompt == "a" and s is not None) else "bad")
+
+    cases = [OutcomeCase("a", "a", [Check("contains", "GOOD")]), OutcomeCase("b", "b", [Check("contains", "GOOD")])]
+    report = run_compare(skill, cases, FakeRunner(answer), None, n=10)
+
+    print_compare(report)
+
+    # Differences 1 and 0: mean 0.5, spread 0.25, no noise inside. ((1.96 + 0.8416) * 0.5 / 0.5) squared is 7.85.
+    difference = report.to_dict()["difference"]
+    assert (difference["cases_needed"], difference["paired_cases"], difference["p_value_holm"]) == (8, 2, None)
+    assert "about 8 cases like these would settle a difference of this size; it has 2\n" in capsys.readouterr().out

@@ -16,7 +16,21 @@ from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
 from .runner import ConfigRunner, Runner
 from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
-from .stats import cohen_kappa, paired_bootstrap_diff_ci, pass_at_k, pass_hat_k, rate, verdict, wilson_interval
+from .stats import (
+    ALPHA,
+    Paired,
+    cases_needed,
+    cohen_kappa,
+    holm,
+    paired_bootstrap,
+    paired_bootstrap_diff_ci,
+    pass_at_k,
+    pass_hat_k,
+    rate,
+    two_sided_p_value,
+    verdict,
+    wilson_interval,
+)
 from .stream import RunRecord
 
 T = TypeVar("T")
@@ -291,18 +305,38 @@ class CompareReport:
     n: int
     pairwise: list[PairwiseResult] = field(default_factory=list)
     case_fingerprints: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    # Set when this comparison is one of several read together: its p-value after Holm's adjustment.
+    p_value_holm: float | None = None
 
-    def interval(self) -> tuple[float, float, float] | None:
+    def paired(self) -> Paired:
         """Paired by case, over every admitted run: an error or timeout is a failure of its arm."""
         if self.without_skill is None:
-            return None
+            return []
         with_runs, without_runs = self.with_skill.admitted_by_case(), self.without_skill.admitted_by_case()
-        cases = [(with_runs[name], without_runs[name]) for name in with_runs if without_runs.get(name)]
+        return [(with_runs[name], without_runs[name]) for name in with_runs if without_runs.get(name)]
+
+    def interval(self) -> tuple[float, float, float] | None:
+        cases = self.paired()
         return paired_bootstrap_diff_ci(cases, seed=self.seed) if cases else None
+
+    def p_value(self) -> float | None:
+        cases = self.paired()
+        return two_sided_p_value(paired_bootstrap(cases, seed=self.seed)[1]) if cases else None
 
     @property
     def verdict(self) -> str:
-        return verdict(self.interval())
+        """What the interval says, unless it is one of several comparisons and does not survive the adjustment."""
+        alone = verdict(self.interval())
+        adjusted_away = self.p_value_holm is not None and self.p_value_holm > ALPHA
+        return "no clear difference" if adjusted_away and alone in ("helps", "hurts") else alone
+
+    def cases_needed(self) -> int | None:
+        """About how many cases would turn the difference into a verdict; None with a verdict or no difference."""
+        cases = self.paired()
+        if not cases or self.verdict != "no clear difference":
+            return None
+        needed = cases_needed(cases)
+        return None if needed is None else max(needed, len(cases) + 1)
 
     @property
     def records(self) -> list[RunRecord]:
@@ -333,6 +367,10 @@ class CompareReport:
                 "ci95_high": interval[2],
                 "method": "percentile bootstrap over cases, paired, repetitions resampled inside each case",
                 "counts_errors_as_failures": True,
+                "paired_cases": len(self.paired()),
+                "p_value": self.p_value(),
+                "p_value_holm": self.p_value_holm,
+                "cases_needed": self.cases_needed(),
             },
             "verdict": self.verdict,
             "pairwise": [p.to_dict() for p in self.pairwise],
@@ -678,6 +716,11 @@ def run_obey(
         compared.case_fingerprints = {case.name: case_fingerprint(case) for case in tested}
         _add_pairwise(compared, tested, pair_judge, workers)
         report.artifacts.append(compared)
+    if len(report.artifacts) > 1:
+        # Several artifacts are judged in one run, so each verdict has to survive the others being there.
+        adjusted = holm([compared.p_value() or 1.0 for compared in report.artifacts])
+        for compared, p_value in zip(report.artifacts, adjusted, strict=True):
+            compared.p_value_holm = p_value
     return report
 
 
