@@ -30,7 +30,7 @@ COMPARE_KEYS = (
         "cases", "cases.c", "cases.c.files_sha256", "cases.c.prompt_sha256", "cost_usd", "difference",
         "difference.cases_needed", "difference.ci95_high", "difference.ci95_low",
         "difference.counts_errors_as_failures", "difference.method", "difference.p_value",
-        "difference.p_value_holm", "difference.paired_cases",
+        "difference.p_value_holm", "difference.paired_cases", "difference.test",
         "difference.value", "n", "pairwise", "pairwise[].case", "pairwise[].cost_usd", "pairwise[].criterion",
         "pairwise[].errors", "pairwise[].losses", "pairwise[].reasons", "pairwise[].ties", "pairwise[].win_rate",
         "pairwise[].wins", "seed", "skill", "verdict", "with_skill", "without_skill",

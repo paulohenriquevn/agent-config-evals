@@ -36,11 +36,12 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 
 - The verdict comes from a paired bootstrap over cases, and `helps` needs the whole 95% interval above zero. An inconclusive result exits with 3, never 0, so CI cannot read it as a pass.
 - The interval is checked against simulated experiments in the test suite. On 2026-12-06, with 3 to 20 cases of 3 runs each, it held the true difference in 95% to 99% of 300 experiments per design.
+- With one or two runs per case the interval is too narrow, so the verdict comes from an exact paired sign-flip test over the cases. It needs 6 cases that differ between the arms, or more, to say anything.
 - When `obey` judges several files in one run, a verdict has to survive Holm's adjustment across them, so one false verdict stays about as unlikely with ten files as with one.
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,023 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,061 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -305,9 +306,17 @@ The estimate assumes runs that differ only by chance. Cases that differ a lot fr
 
 On 2026-12-06, five files of a real configuration were measured with Haiku on 2 or 3 drafted cases each. All five ended in `no clear difference`, and the estimates asked for 5 to 27 cases depending on the file.
 
-Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises.
+Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites.
 
-`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one. When the adjustment takes a verdict back, `obey` says so under the artifact and gives no number of cases: the estimate is for one comparison.
+#### One or two runs per case
+
+The bootstrap resamples the runs inside each case. With one run there is nothing to resample, and the interval over a few cases comes out too narrow. In simulations with no effect at all (2026-12-06, 1,000 experiments per design), the interval gave a verdict to 11.6% of the suites of 6 cases with 1 run and to 7.4% of the suites of 10. An `obey` over 10 files ended with a verdict somewhere, after Holm's adjustment, in 20% to 25% of 400 runs.
+
+So when a case has fewer than 3 runs in an arm, `compare` and `obey` take the verdict and the p-value from an exact paired sign-flip test over the differences of the cases, and say so under the result. The same experiments then gave a verdict in 0.0% to 2.9% of the suites, and in none of the runs over 10 files. The test cannot go under 5% with fewer than 6 cases that differ between the arms, whatever they show, and with several files Holm's adjustment asks for more. It also finds less: with 10 cases of 1 run, a true gain of 30 points ended in a verdict in 11% of the experiments. The interval is still printed, and `difference.test` in the report names what decided. `optimize` judges its final check on the test prompts the same way. With 3 runs or more nothing changed.
+
+The finding came from applying these statistics to the per-cell results that SWE-Skills-Bench publishes (arXiv 2603.15401; Claude Code with Haiku 4.5, 98 skills, 10 requirements each, one run per arm). The exact test marks 4 skills at 5%, the same ones the paper stars, and none after Holm. The interval alone gave a verdict to 8, and 3 kept it after Holm.
+
+`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says, or the exact test when a case has fewer than 3 runs. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one. When the adjustment takes a verdict back, `obey` says so under the artifact and gives no number of cases: the estimate is for one comparison.
 
 ### Which subagent is called, which rule is loaded
 

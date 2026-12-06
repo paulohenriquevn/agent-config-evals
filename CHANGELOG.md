@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file. The format foll
 
 - `diff` reads the reports of `obey` and `route`: what changed in the setup, then each artifact or target with the cases and prompts whose rate moved. (#88)
 
+### Fixed
+
+- With one or two runs per case, `compare`, `obey` and `optimize` gave `helps` and `hurts` with no effect behind them more often than the 5% they state: in simulations an `obey` over 10 files ended with a false verdict in 20% to 25% of the runs. The verdict and the p-value now come from an exact paired sign-flip test over the cases when a case has fewer than 3 runs, which needs 6 cases that differ between the arms, or more. A report of `-n 1` or `-n 2` can lose a verdict it had. `difference.test` names what decided, and `power` works out, for the exact test, the gain the cases can show and the cases a gain needs. Runs with `-n 3` or more are judged as before. (#90)
+
 ## [0.10.0] - 2026-12-06
 
 ### Added

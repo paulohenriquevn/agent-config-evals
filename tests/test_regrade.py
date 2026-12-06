@@ -27,9 +27,9 @@ def _source_report(skill_dir: Path, tmp_path: Path, answers: dict[str | None, Ru
     """A compare report written the way `compare` writes it, from a fake agent."""
     skill = load_skill(skill_dir)
     runner = FakeRunner(lambda prompt, s: answers[s.name if s else None])
-    report = run_compare(skill, load_cases(skill_dir), runner, None, n=2)
+    report = run_compare(skill, load_cases(skill_dir), runner, None, n=3)
     data = report.to_dict()
-    data["meta"] = build_meta("compare", skill_dir, report.records, "test-cli", 2, seed=0)
+    data["meta"] = build_meta("compare", skill_dir, report.records, "test-cli", 3, seed=0)
     path = tmp_path / "source" / "compare.json"
     path.parent.mkdir()
     path.write_text(json.dumps(data))
@@ -67,10 +67,10 @@ def test_regrade_applies_new_checks_to_stored_answers_without_running_the_agent(
     data = _regraded(tmp_path / "runs")
     assert data["with_skill"]["operational_pass_rate"] == 1.0
     assert data["without_skill"]["operational_pass_rate"] == 0.0
-    assert [len(r["checks"]) for r in data["with_skill"]["runs"]] == [2, 2]
+    assert [len(r["checks"]) for r in data["with_skill"]["runs"]] == [2, 2, 2]
     assert data["cost_usd"] == 0.0  # judges only, and there was no rubric
     assert data["meta"]["regrade_of"]["report_sha256"] == before
-    assert data["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(2.0)
+    assert data["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(3.0)
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
 
 
@@ -123,8 +123,8 @@ def test_regrade_keeps_an_errored_run_as_an_error(skill: Skill, skill_dir: Path,
     )
     report = run_regrade(json.loads(source.read_text()), load_cases(skill_dir), judge=None)
 
-    assert report.with_skill.errors == 2
-    assert [r.run.error for r in report.with_skill.results] == ["timeout", "timeout"]
+    assert report.with_skill.errors == 3
+    assert [r.run.error for r in report.with_skill.results] == ["timeout", "timeout", "timeout"]
     assert report.without_skill is not None and report.without_skill.operational_pass_rate == 1.0
 
 
@@ -144,10 +144,10 @@ def test_regrade_runs_the_new_judge_on_rubrics_and_pairs(skill_dir: Path, tmp_pa
 
     report = run_regrade(json.loads(source.read_text()), load_cases(skill_dir), judge=judge, pair_judge=pair_judge)
 
-    assert sorted(graded) == ["ZEBRA-OK-4419"] * 2 + ["no idea"] * 2
+    assert sorted(graded) == ["ZEBRA-OK-4419"] * 3 + ["no idea"] * 3
     assert (report.with_skill.operational_pass_rate, report.without_skill.operational_pass_rate) == (1.0, 0.0)
-    assert (report.pairwise[0].wins, report.pairwise[0].losses) == (2, 0)
-    assert report.cost_usd == pytest.approx(0.04 + 0.04)
+    assert (report.pairwise[0].wins, report.pairwise[0].losses) == (3, 0)
+    assert report.cost_usd == pytest.approx(0.06 + 0.06)
 
 
 def test_regrade_of_a_report_without_case_fingerprints_needs_the_same_evals(
@@ -208,7 +208,7 @@ def test_regrade_of_a_regrade_keeps_the_original_agent_cost(skill_dir: Path, tmp
         main(["regrade", str(first), str(skill_dir), "--claude-bin", str(tmp_path / "no-claude"), "--out", str(out)])
         == 3
     )
-    assert _regraded(out)["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(1.0)
+    assert _regraded(out)["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(1.5)
 
 
 def test_regrade_refuses_arms_with_different_runs_per_case(
@@ -220,7 +220,7 @@ def test_regrade_refuses_arms_with_different_runs_per_case(
     skill = new_skill(tmp_path, "demo", "Use when the user asks for a demo.")
     (skill / "evals" / "cases" / "example" / "outcome.yaml").write_text(CASE)
     out = tmp_path / "runs"
-    assert main(["compare", str(skill), "-n", "2", "--claude-bin", FAKE, "--out", str(out)]) == 0
+    assert main(["compare", str(skill), "-n", "3", "--claude-bin", FAKE, "--out", str(out)]) == 0
     source, data = report(out, "compare")
     data["without_skill"]["runs"] = data["without_skill"]["runs"][:1]
     source.write_text(json.dumps(data))
@@ -230,6 +230,6 @@ def test_regrade_refuses_arms_with_different_runs_per_case(
 
     assert code == 2
     assert capsys.readouterr().err == (
-        f"error: cannot regrade {source}: the arms have a different number of runs for: example (2 against 1); "
+        f"error: cannot regrade {source}: the arms have a different number of runs for: example (3 against 1); "
         "the report is incomplete\n"
     )

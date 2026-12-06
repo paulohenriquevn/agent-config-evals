@@ -19,16 +19,18 @@ from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
 from .stats import (
     ALPHA,
     CONFIDENCE,
+    MIN_EXACT_CASES,
     Paired,
     cases_needed,
     cohen_kappa,
     holm,
+    needs_exact_test,
     paired_bootstrap,
+    paired_judgement,
     pass_at_k,
     pass_hat_k,
     percentile_interval,
     rate,
-    two_sided_p_value,
     verdict,
     wilson_interval,
 )
@@ -335,19 +337,33 @@ class CompareReport:
         low, high = percentile_interval(drawn[1], CONFIDENCE)
         return drawn[0], low, high
 
-    def p_value(self) -> float | None:
+    def _judged(self) -> tuple[str, float] | None:
+        """(verdict, p-value) of this comparison read alone; None when there is nothing to compare."""
         drawn = self._bootstrap()
-        return None if drawn is None else two_sided_p_value(drawn[1])
+        return None if drawn is None else paired_judgement(self.paired(), drawn[0], drawn[1], self.seed)
+
+    @property
+    def exact_test(self) -> bool:
+        """True when a case has too few runs for the interval, and the verdict is from the sign-flip test."""
+        return needs_exact_test(self.paired())
+
+    def p_value(self) -> float | None:
+        judged = self._judged()
+        return None if judged is None else judged[1]
 
     @property
     def verdict(self) -> str:
-        """What the interval says, unless it is one of several comparisons and does not survive the adjustment."""
-        return "no clear difference" if self.adjusted_away else verdict(self.interval())
+        """What the comparison says alone, unless it is one of several and does not survive the adjustment."""
+        judged = self._judged()
+        if judged is None:
+            return verdict(None)
+        return "no clear difference" if self.adjusted_away else judged[0]
 
     @property
     def adjusted_away(self) -> bool:
-        """The interval alone gives a verdict, and the adjustment for the other comparisons takes it back."""
-        alone = verdict(self.interval())
+        """The comparison alone gives a verdict, and the adjustment for the other comparisons takes it back."""
+        judged = self._judged()
+        alone = verdict(None) if judged is None else judged[0]
         return alone in ("helps", "hurts") and self.p_value_holm is not None and self.p_value_holm > ALPHA
 
     def cases_needed(self) -> int | None:
@@ -360,7 +376,10 @@ class CompareReport:
         if not cases or self.verdict != "no clear difference" or self.adjusted_away:
             return None
         needed = cases_needed(cases)
-        return None if needed is None else max(needed, len(cases) + 1)
+        if needed is None:
+            return None
+        # The sign-flip test cannot go under 5% with fewer cases than this, whatever they show.
+        return max(needed, len(cases) + 1, MIN_EXACT_CASES if self.exact_test else 0)
 
     @property
     def records(self) -> list[RunRecord]:
@@ -390,6 +409,7 @@ class CompareReport:
                 "ci95_low": interval[1],
                 "ci95_high": interval[2],
                 "method": "percentile bootstrap over cases, paired, repetitions resampled inside each case",
+                "test": "exact paired sign-flip over cases" if self.exact_test else "bootstrap interval",
                 "counts_errors_as_failures": True,
                 "paired_cases": len(self.paired()),
                 "p_value": self.p_value(),

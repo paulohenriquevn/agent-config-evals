@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from agent_config_evals.cli import main, power_lines
 from agent_config_evals.spec import Check, OutcomeCase
-from agent_config_evals.stats import cases_for, detectable_difference
+from agent_config_evals.stats import (
+    cases_for,
+    detectable_difference,
+    exact_cases_for,
+    exact_detectable_difference,
+    exact_test_power,
+)
 
 ASSUMED = (
     "assumed: without the file the agent passes {baseline} of the runs, and a gain counts as shown "
@@ -30,6 +37,90 @@ def test_each_artifact_gets_the_gain_its_cases_can_show() -> None:
         "  b.md  1 case(s) x 3 run(s): too few to show any gain",
         "  c.md  3 case(s) x 3 run(s): shows a gain of 60% or more",
         ASSUMED.format(baseline="40%"),
+    ]
+
+
+FEW_RUNS = (
+    "with fewer than 3 runs per case the verdict is from an exact test, which needs 6 cases that differ "
+    "between the arms, or more; the gains above are for that test"
+)
+
+
+@pytest.mark.parametrize("runs", [1, 2])
+def test_with_one_or_two_runs_fewer_than_six_cases_show_nothing(runs: int) -> None:
+    lines = power_lines(cases(a=5), runs=runs, baseline=0.0, gain=1.0)
+
+    assert lines == [
+        f"  a.md  5 case(s) x {runs} run(s): too few to show any gain",
+        "    a gain of 100% needs about 6 cases",
+        FEW_RUNS,
+        ASSUMED.format(baseline="0%"),
+    ]
+
+
+def test_with_one_run_the_gain_shown_is_the_one_of_the_exact_test() -> None:
+    lines = power_lines(cases(a=6, b=20), runs=1, baseline=0.0, gain=0.1)
+
+    # The interval would have promised 69% with 6 cases, where the exact test finds it in 1 experiment of 10.
+    assert lines == [
+        "  a.md  6 case(s) x 1 run(s): shows a gain of 97% or more",
+        "    a gain of 10% needs about 78 cases",
+        "  b.md  20 case(s) x 1 run(s): shows a gain of 37% or more",
+        "    a gain of 10% needs about 78 cases",
+        FEW_RUNS,
+        ASSUMED.format(baseline="0%"),
+    ]
+
+
+def test_the_power_of_the_exact_test_is_what_simulated_suites_show() -> None:
+    # 20 cases of 2 runs, from 45% to 75%: a separate simulation with baselines of 20% to 70% gave 73% (#90).
+    assert exact_test_power(20, 2, 0.45, 0.3) == pytest.approx(0.67, abs=0.05)
+    assert exact_test_power(20, 2, 0.45, 0.0) <= 0.05
+    assert exact_test_power(5, 2, 0.0, 1.0) == 0.0
+    assert exact_test_power(6, 1, 0.0, 1.0) == 1.0
+
+
+def test_the_gain_the_exact_test_shows_reaches_the_power_asked_for() -> None:
+    smallest = exact_detectable_difference(20, 1, 0.0)
+
+    assert smallest is not None
+    assert exact_test_power(20, 1, 0.0, smallest) >= 0.8 > exact_test_power(20, 1, 0.0, smallest - 0.03)
+    assert exact_detectable_difference(20, 1, 0.0, power=0.5) < smallest
+    assert exact_detectable_difference(5, 1, 0.0) is None
+
+
+def test_the_cases_the_exact_test_needs_are_the_fewest_that_reach_the_power() -> None:
+    needed = exact_cases_for(0.3, 2, 0.5)
+
+    assert needed is not None
+    assert exact_test_power(needed, 2, 0.5, 0.3) >= 0.8 > exact_test_power(needed - 1, 2, 0.5, 0.3)
+    assert exact_cases_for(1.0, 1, 0.0) == 6
+    assert exact_cases_for(0.05, 1, 0.5) is None
+    assert power_lines(cases(a=6), runs=1, baseline=0.5, gain=0.05)[1] == "    a gain of 5% needs more than 200 cases"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: exact_detectable_difference(0, 1),
+        lambda: exact_detectable_difference(6, 0),
+        lambda: exact_detectable_difference(6, 1, 1.0),
+        lambda: exact_cases_for(0.0, 1),
+        lambda: exact_cases_for(0.6, 1, 0.5),
+        lambda: exact_cases_for(0.3, 0),
+    ],
+)
+def test_the_exact_estimates_refuse_what_cannot_be_computed(call: Callable[[], object]) -> None:
+    with pytest.raises(ValueError, match="needs at least one"):
+        call()
+
+
+def test_with_three_runs_five_cases_are_judged_as_before() -> None:
+    lines = power_lines(cases(a=5), runs=3, baseline=0.0)
+
+    assert lines == [
+        f"  a.md  5 case(s) x 3 run(s): shows a gain of {detectable_difference(5, 3, 0.0):.0%} or more",
+        ASSUMED.format(baseline="0%"),
     ]
 
 
@@ -99,13 +190,13 @@ def suite_at(root: Path, **splits: str) -> Path:
 def test_power_reads_the_suite_and_runs_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     suite = suite_at(tmp_path / "suite", a="dev", b="dev", c="test")
 
-    code = main(["power", str(suite), "-n", "2", "--baseline", "0.2", "--gain", "0.25", "--split", "dev"])
+    code = main(["power", str(suite), "-n", "4", "--baseline", "0.2", "--gain", "0.25", "--split", "dev"])
 
     out, err = capsys.readouterr()
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        "  CLAUDE.md  2 case(s) x 2 run(s): shows a gain of 78% or more",
-        f"    a gain of 25% needs about {cases_for(0.25, 2, 0.2)} cases",
+        "  CLAUDE.md  2 case(s) x 4 run(s): shows a gain of 67% or more",
+        f"    a gain of 25% needs about {cases_for(0.25, 4, 0.2)} cases",
         ASSUMED.format(baseline="20%"),
     ]
 

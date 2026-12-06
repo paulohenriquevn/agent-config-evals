@@ -78,7 +78,17 @@ from .spec import (
     validate_routing,
     validate_suite,
 )
-from .stats import ALPHA, POWER, cases_for, detectable_difference
+from .stats import (
+    ALPHA,
+    EXACT_SEARCH_LIMIT,
+    EXACT_UNDER,
+    MIN_EXACT_CASES,
+    POWER,
+    cases_for,
+    detectable_difference,
+    exact_cases_for,
+    exact_detectable_difference,
+)
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
@@ -386,6 +396,7 @@ def print_compare(report: CompareReport) -> None:
     if interval:
         value, low, high = interval
         print(f"difference {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]  verdict: {report.verdict}")
+        _print_exact_test(report)
         _print_cases_needed(report)
     for p in report.pairwise:
         print(
@@ -393,6 +404,21 @@ def print_compare(report: CompareReport) -> None:
             f"{f', {p.errors} error(s)' if p.errors else ''}  win rate {_pct(p.win_rate)}"
         )
     print(f"cost ${report.cost_usd:.4f}")
+
+
+def exact_test_line(pairs: int, p_value: float, unit: str = "case") -> str:
+    """Where the verdict came from when it is not the interval printed above it."""
+    return (
+        f"fewer than {EXACT_UNDER} runs per {unit}: the verdict is from an exact sign-flip test over "
+        f"{pairs} {unit}(s), p = {p_value:.4f}; the interval is too narrow to judge by"
+    )
+
+
+def _print_exact_test(report: CompareReport, indent: str = "") -> None:
+    if report.exact_test:
+        p_value = report.p_value()
+        assert p_value is not None, "a comparison with paired cases has a p-value"
+        print(indent + exact_test_line(len(report.paired()), p_value))
 
 
 def _print_cases_needed(report: CompareReport, indent: str = "") -> None:
@@ -497,6 +523,7 @@ def print_obey(report: ObeyReport) -> None:
             f"  difference {value:+.0%} [{low:+.0%}, {high:+.0%}]  verdict: {artifact.verdict}"
             f"{f'  errors {errors}' if errors else ''}"
         )
+        _print_exact_test(artifact, indent="    ")
         _print_cases_needed(artifact, indent="    ")
         if artifact.adjusted_away:
             print(
@@ -560,12 +587,21 @@ def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: 
     """What `obey` could show about each artifact with these cases, before any run is paid for."""
     counts = Counter(case.artifact for case in cases if case.artifact is not None)
     lines = []
+    exact = runs < EXACT_UNDER
+    smallest_for = exact_detectable_difference if exact else detectable_difference
     for artifact, count in counts.items():
-        smallest = detectable_difference(count, runs, baseline)
+        smallest = smallest_for(count, runs, baseline)
         shows = "too few to show any gain" if smallest is None else f"shows a gain of {smallest:.0%} or more"
         lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
         if gain is not None and (smallest is None or smallest > gain):
-            lines.append(f"    a gain of {gain:.0%} needs about {cases_for(gain, runs, baseline)} cases")
+            needed = exact_cases_for(gain, runs, baseline) if exact else cases_for(gain, runs, baseline)
+            wanted = f"more than {EXACT_SEARCH_LIMIT}" if needed is None else f"about {needed}"
+            lines.append(f"    a gain of {gain:.0%} needs {wanted} cases")
+    if exact:
+        lines.append(
+            f"with fewer than {EXACT_UNDER} runs per case the verdict is from an exact test, which needs "
+            f"{MIN_EXACT_CASES} cases that differ between the arms, or more; the gains above are for that test"
+        )
     lines.append(
         f"assumed: without the file the agent passes {baseline:.0%} of the runs, and a gain counts as shown "
         f"when {POWER:.0%} of the experiments would end in a verdict"
@@ -712,6 +748,9 @@ def print_optimize(result: OptimizeResult) -> None:
             f"test: winner against original {value:+.0%}  95% interval [{low:+.0%}, {high:+.0%}]"
             f"  verdict: {result.verdict}"
         )
+        judged = result.judged()
+        if judged is not None and result.exact_test:
+            print("  " + exact_test_line(result.pairs, judged[1], unit="prompt"))
     elif result.winner.index == 0:
         print("test: not run, since no candidate beat the original description on dev")
     print(f"cost ${result.spent_usd:.4f}")

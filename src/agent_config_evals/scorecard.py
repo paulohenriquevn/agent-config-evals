@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from .agent_config import AgentConfig
 from .config_lint import always_loaded
 from .lint import LintIssue
+from .stats import ALPHA
 
 if TYPE_CHECKING:
     from .report import Suite
@@ -141,7 +142,11 @@ def _unclear(outcome: dict[str, Any]) -> str:
     in_cases = f"{cases} case{'' if cases == 1 else 's'}"
     if not difference["value"]:
         return f"the same pass rate with it and without it in {in_cases}"
-    alone = difference.get("ci95_low", 0) > 0 or difference.get("ci95_high", 0) < 0
+    if str(difference.get("test", "")).startswith("exact"):
+        # The verdict of few runs per case is the exact test's, whatever the interval shows.
+        alone = (difference.get("p_value") or 1.0) <= ALPHA
+    else:
+        alone = difference.get("ci95_low", 0) > 0 or difference.get("ci95_high", 0) < 0
     if alone and difference.get("p_value_holm") is not None:
         return (
             f"a difference of {difference['value']:+.0%} in {in_cases} is clear alone and does not survive "
