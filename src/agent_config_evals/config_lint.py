@@ -225,10 +225,14 @@ def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
             continue
         directory = seen_at.split("/")[-2]
         if name != directory:
-            # Reports name a skill by its frontmatter and the configuration by its directory: they have to agree.
+            # Claude Code takes both names. Our reports name a skill by one and the configuration by the other.
             issues.append(
                 LintIssue(
-                    "error", "skill-name", f"{seen_at}: name {name} must match the directory {directory}", (seen_at,)
+                    "warning",
+                    "skill-name",
+                    f"{seen_at}: name {name} is not the name of its directory {directory}; "
+                    "Claude Code accepts both, and a report can show the skill under either",
+                    (seen_at,),
                 )
             )
         if yaml_error is not None:

@@ -474,7 +474,7 @@ def test_config_lint_reports_a_duplicate_skill_name_and_goes_on(tmp_path: Path) 
 
     # Two directories cannot both carry the name, so the second one is reported for that as well.
     assert [(i.severity, i.code, i.files) for i in found] == [
-        ("error", "skill-name", (".claude/skills/two/SKILL.md",)),
+        ("warning", "skill-name", (".claude/skills/two/SKILL.md",)),
         ("error", "duplicate-skill", (".claude/skills/reviewer/SKILL.md", ".claude/skills/two/SKILL.md")),
         ("warning", "skill-overlap", (".claude/skills/reviewer/SKILL.md", ".claude/skills/zed/SKILL.md")),
     ]
@@ -543,9 +543,12 @@ def test_config_lint_reports_a_skill_named_differently_from_its_directory(tmp_pa
 
     assert [(i.severity, i.code, i.message, i.files) for i in skill_issues(tmp_path, files)] == [
         (
-            "error",
+            "warning",
             "skill-name",
-            ".claude/skills/pr-audit-dir/SKILL.md: name pr-audit must match the directory pr-audit-dir",
+            (
+                ".claude/skills/pr-audit-dir/SKILL.md: name pr-audit is not the name of its directory pr-audit-dir; "
+                "Claude Code accepts both, and a report can show the skill under either"
+            ),
             (".claude/skills/pr-audit-dir/SKILL.md",),
         )
     ]
