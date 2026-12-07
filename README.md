@@ -41,7 +41,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,082 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,091 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -296,7 +296,7 @@ agent-config-evals power examples/git-conventions/suite --gain 0.3
 assumed: without the file the agent passes 50% of the runs, and a gain counts as shown when 80% of the experiments would end in a verdict
 ```
 
-`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 30% or more. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
+`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 31% or more. The gain is rounded up to whole percent. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
 
 The estimate assumes runs that differ only by chance. Cases that differ a lot from each other need more, and after a run `obey` and `compare` say so from what they saw. An unclear verdict comes with a line like this one, and with `cases_needed` under `difference` in the report:
 
@@ -306,7 +306,7 @@ The estimate assumes runs that differ only by chance. Cases that differ a lot fr
 
 On 2026-12-06, five files of a real configuration were measured with Haiku on 2 or 3 drafted cases each. All five ended in `no clear difference`, and the estimates asked for 5 to 27 cases depending on the file.
 
-Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites.
+Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites. It takes each artifact on its own, except for the fewest cases a verdict needs, which grow with the artifacts of the suite as described below.
 
 #### One or two runs per case
 

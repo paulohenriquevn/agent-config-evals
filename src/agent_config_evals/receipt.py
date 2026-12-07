@@ -232,6 +232,7 @@ def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     ]
     targets = {(t["kind"], t["target"]): t for t in old.get("targets") or []}
     prompts = {(p["kind"], p["target"], p["prompt"]): p for p in old.get("prompts") or []}
+    seen: set[tuple[str, str, str]] = set()
     for now in new.get("targets") or []:
         was = targets.pop((now["kind"], now["target"]), {})
         moved = "  ".join(
@@ -242,7 +243,9 @@ def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         for p in new.get("prompts") or []:
             if (p["kind"], p["target"]) != (now["kind"], now["target"]):
                 continue
-            q = prompts.pop((p["kind"], p["target"], p["prompt"]), None)
+            # A suite may ask the same prompt of a target twice: both are the prompt the old report has.
+            seen.add((p["kind"], p["target"], p["prompt"]))
+            q = prompts.get((p["kind"], p["target"], p["prompt"]))
             if q is None:
                 lines.append(f"  new prompt  {p['prompt'][:70]}")
             elif q.get("expected") != p.get("expected"):
@@ -253,6 +256,6 @@ def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         lines += [
             f"  not in the new report  {prompt[:70]}"
             for kind, target, prompt in prompts
-            if (kind, target) == (now["kind"], now["target"])
+            if (kind, target) == (now["kind"], now["target"]) and (kind, target, prompt) not in seen
         ]
     return lines + [f"not in the new report  {kind} {target}" for kind, target in targets]

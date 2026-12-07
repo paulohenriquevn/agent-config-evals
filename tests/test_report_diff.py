@@ -326,3 +326,13 @@ def test_route_diff_says_what_is_gone_and_what_changed_sides() -> None:
         "  new prompt  dropped prompt",
         "not in the new report  agent retired",
     ]
+
+
+def test_a_prompt_asked_twice_of_a_target_is_not_a_new_prompt() -> None:
+    report = {
+        "meta": {"command": "route"},
+        "targets": [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}],
+        "prompts": [routed("agent", "helper", "review this", 1.0)] * 2,
+    }
+
+    assert diff_reports(report, report)[3:] == ["agent helper  precision 100% -> 100%  recall 100% -> 100%"]
