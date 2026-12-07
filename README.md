@@ -653,7 +653,7 @@ The round before this one, on the same day and before the tests it led to, left 
 ## Limits
 
 - Only Claude Code. Other agents are out of scope.
-- One skill of one public benchmark was run again, with a separate script driving the agent and this tool doing the statistics: the ten tasks of `viper-configuration` in SWE-Skills-Bench, on 2026-12-07. Eighteen of the twenty cells matched the published pass rate and the exact test gave the same p-value, 0.03125 ([details](docs/swe-skills-bench/README.md)). The other 97 skills were checked only against the results the authors published, and the 22 skills above are private.
+- One skill of one public benchmark was run again, with a separate script driving the agent and this tool doing the statistics: the ten tasks of `viper-configuration` in SWE-Skills-Bench, on 2026-12-07. Eighteen of the twenty cells matched the published pass rate and the exact test gave the same p-value, 0.03125 ([details](docs/swe-skills-bench/README.md)). A second skill, `statsmodels-regression`, stopped at four of ten tasks when the spending cap was reached, and has no verdict. The other 96 skills were checked only against the results the authors published, and the 22 skills above are private.
 - The description budget is a reported figure, not one this project measured.
 - Trigger rates depend on the model and on the other skills Claude Code ships with, which stay visible even with `--setting-sources project`. Record the model and the CLI version with your results.
 - The rubric judge is one Claude call per check. `calibrate` measures it against your grades; the bundled labels are six examples, not a calibration.

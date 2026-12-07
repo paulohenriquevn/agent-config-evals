@@ -85,7 +85,7 @@ The evidence behind our own numbers:
 
 What is missing:
 
-- We ran the agent on one of the 98 skills of SWE-Skills-Bench, `viper-configuration`, on 2026-12-07 ([results](swe-skills-bench/README.md)). The other 97 and every other public benchmark were not run. The reanalysis above uses the authors' published results.
+- We ran the agent on one of the 98 skills of SWE-Skills-Bench, `viper-configuration`, on 2026-12-07 ([results](swe-skills-bench/README.md)). A second skill stopped at four of its ten tasks and has no verdict. The other 96 and every other public benchmark were not run. The reanalysis above uses the authors' published results.
 - We have not run any other tool on the same suite, so there is no measured comparison of verdicts, cost or time.
 - Nobody outside this project has reproduced our results.
 
