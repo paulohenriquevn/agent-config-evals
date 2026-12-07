@@ -11,7 +11,16 @@ import pytest
 
 from agent_config_evals import __version__, stats
 from agent_config_evals.agent_config import AgentConfig, load_agent_config
-from agent_config_evals.cli import _config, above_alpha, build_parser, main, obey_exit_code, print_compare, print_obey
+from agent_config_evals.cli import (
+    _config,
+    above_alpha,
+    build_parser,
+    exact_test_line,
+    main,
+    obey_exit_code,
+    print_compare,
+    print_obey,
+)
 from agent_config_evals.evals import run_obey
 from agent_config_evals.runner import ClaudeRunner, RunConfig
 from agent_config_evals.spec import Check, OutcomeCase, load_suite, validate_suite
@@ -794,6 +803,9 @@ def test_with_one_run_the_adjustment_is_on_the_exact_test_and_not_on_the_interva
     assert [(a.verdict, a.adjusted_away, a.p_value_holm) for a in five.artifacts] == [
         ("no clear difference", False, 3 * 2 / 32)
     ] * 3
+    # Three p-values read together need 7 cases each: 3 * 2/64 is still over 5%.
+    assert [a.cases_needed() for a in five.artifacts] == [7] * 3
+    assert five.to_dict()["artifacts"][0]["difference"]["cases_needed"] == 7
     # Six: each is clear alone at 2/64, and three of them together are not.
     six = run_obey(config, perfect(6), ObeysOnlyWithTheFile(), None, n=1)
     assert [(a.verdict, a.adjusted_away, a.p_value_holm) for a in six.artifacts] == [
@@ -823,5 +835,13 @@ def test_compare_says_when_the_verdict_is_from_the_exact_test(
 
     assert capsys.readouterr().out.splitlines()[-2] == (
         "fewer than 3 runs per case: the verdict is from an exact sign-flip test over 6 case(s), p = 0.0312; "
+        "the interval is too narrow to judge by"
+    )
+
+
+@pytest.mark.parametrize(("p_value", "shown"), [(2 / 2**20, "p under 0.0001"), (0.00006, "p = 0.0001")])
+def test_a_p_value_too_small_for_four_digits_is_not_printed_as_zero(p_value: float, shown: str) -> None:
+    assert exact_test_line(20, p_value) == (
+        f"fewer than 3 runs per case: the verdict is from an exact sign-flip test over 20 case(s), {shown}; "
         "the interval is too narrow to judge by"
     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from functools import cache
 from statistics import NormalDist
 
 Z95 = 1.959963984540054
@@ -149,34 +150,50 @@ def two_sided_p_value(replicates: Sequence[float]) -> float:
 # With fewer runs per case than this, the bootstrap has nothing to resample inside a case and its interval is
 # too narrow: with one run and no effect it gave a verdict to 7% to 12% of the simulated suites of 6 to 10 cases.
 EXACT_UNDER = 3
-MIN_EXACT_CASES = 6  # 2 / 2**6 is the first share of sign flips under 5%
-_EXACT_UP_TO = 16  # cases whose 2**n sign flips are all counted; past it they are sampled
 
 
-def sign_flip_p_value(
-    differences: Sequence[float],
-    seed: int = 0,  # pragma: no mutate
-    draws: int = 20_000,  # pragma: no mutate
-) -> float:
-    """Exact two-sided paired sign-flip test: how many ways of swapping the arms of each case give a mean as far
-    from zero as the one seen. With no effect every swap is as likely as the data, so the share is the p-value.
+def min_exact_cases(family: int = 1) -> int:
+    """The fewest cases with which the sign-flip test can go under 5%, for one of `family` comparisons.
+
+    The rarest result of n cases is 2 flips in 2**n, and Holm's adjustment multiplies it by the family.
     """
-    if not differences:
+    return math.ceil(math.log2(2 * family / ALPHA))
+
+
+MIN_EXACT_CASES = min_exact_cases()
+
+
+def sign_flip_p_value(units: Sequence[int]) -> float:
+    """Exact two-sided paired sign-flip test: the share of the ways of swapping the arms of each case that give
+    a sum as far from zero as the one seen. With no effect every swap is as likely as the data.
+
+    `units` are the differences of the cases as whole numbers (see `case_units`). The flips are counted
+    without listing them: the product of (1 + x**u) over the cases has, at x**c, the number of flips whose
+    positive part adds up to c. It is kept in one integer, with a slot of bits wide enough for the largest
+    count per power of x, so hundreds of cases are still exact.
+    """
+    if not units:
         raise ValueError("a sign-flip test needs at least one case")
-    moving = [abs(difference) for difference in differences if _no_hair(difference)]
-    observed = abs(sum(_no_hair(difference) for difference in differences))
-    reach = observed - 1e-9  # pragma: no mutate (a tolerance for sums of fractions)
+    moving = [abs(unit) for unit in units if unit]
+    if not moving:
+        return 1.0
+    total, observed, slot = sum(moving), abs(sum(units)), len(moving) + 1
+    counts = 1
+    for unit in moving:
+        counts += counts << (unit * slot)
+    mask = (1 << slot) - 1
+    # A flip whose positive part is c has the sum 2c - total.
+    as_far = sum((counts >> (c * slot)) & mask for c in range(total + 1) if abs(2 * c - total) >= observed)
+    return as_far / (1 << len(moving))
 
-    def as_far(signs: int) -> bool:
-        return abs(sum(value if signs >> index & 1 else -value for index, value in enumerate(moving))) >= reach
 
-    if len(moving) <= _EXACT_UP_TO:
-        flips = 1 << len(moving)
-        return sum(as_far(signs) for signs in range(flips)) / flips
-    rng = random.Random(seed)
-    hits = sum(as_far(rng.getrandbits(len(moving))) for _ in range(draws))
-    # The data are one of the swaps, which keeps a sampled p-value above zero.
-    return (hits + 1) / (draws + 1)
+def case_units(cases: Paired) -> list[int]:
+    """The difference of each case in whole numbers: its pass rates over a denominator every arm shares."""
+    shared = math.lcm(*(len(runs) for case in cases for runs in case))
+    return [
+        sum(with_runs) * (shared // len(with_runs)) - sum(without_runs) * (shared // len(without_runs))
+        for with_runs, without_runs in cases
+    ]
 
 
 def needs_exact_test(cases: Paired) -> bool:
@@ -184,7 +201,7 @@ def needs_exact_test(cases: Paired) -> bool:
     return any(min(len(with_runs), len(without_runs)) < EXACT_UNDER for with_runs, without_runs in cases)
 
 
-def paired_judgement(cases: Paired, observed: float, replicates: Sequence[float], seed: int = 0) -> tuple[str, float]:
+def paired_judgement(cases: Paired, observed: float, replicates: Sequence[float]) -> tuple[str, float]:
     """(verdict, p-value) of a paired comparison, before any adjustment for other comparisons.
 
     From the bootstrap when every case has `EXACT_UNDER` runs or more in each arm. With fewer, from the
@@ -192,10 +209,7 @@ def paired_judgement(cases: Paired, observed: float, replicates: Sequence[float]
     """
     if not needs_exact_test(cases):
         return verdict((observed, *percentile_interval(replicates, CONFIDENCE))), two_sided_p_value(replicates)
-    p_value = sign_flip_p_value(
-        [sum(with_runs) / len(with_runs) - sum(without_runs) / len(without_runs) for with_runs, without_runs in cases],
-        seed,
-    )
+    p_value = sign_flip_p_value(case_units(cases))
     if p_value > ALPHA or observed == 0:
         return "no clear difference", p_value
     return ("helps" if observed > 0 else "hurts"), p_value
@@ -256,25 +270,7 @@ def cases_for(gain: float, runs: int, baseline: float = 0.5, power: float = POWE
     return max(1, math.ceil(reach**2 * noise / gain**2))
 
 
-def _sign_flip_p_of_units(units: Sequence[int]) -> float:
-    """`sign_flip_p_value` for whole numbers, counted without listing the flips, so it is fast with many cases.
-
-    The product of (1 + x**u) over the cases has, at x**c, the number of flips whose positive part adds up
-    to c. It is kept in one integer, with a slot of bits wide enough for the largest count per power of x.
-    """
-    moving = [abs(unit) for unit in units if unit]
-    if not moving:
-        return 1.0
-    total, observed, slot = sum(moving), abs(sum(units)), len(moving) + 1
-    counts = 1
-    for unit in moving:
-        counts += counts << (unit * slot)
-    mask = (1 << slot) - 1
-    # A flip whose positive part is c has the sum 2c - total.
-    as_far = sum((counts >> (c * slot)) & mask for c in range(total + 1) if abs(2 * c - total) >= observed)
-    return as_far / (1 << len(moving))
-
-
+@cache
 def exact_test_power(
     cases: int,
     runs: int,
@@ -295,10 +291,11 @@ def exact_test_power(
         for _ in range(cases):
             with_it = sum(rng.random() < with_rate for _ in range(runs))
             units.append(with_it - sum(rng.random() < baseline for _ in range(runs)))
-        helped += sum(units) > 0 and _sign_flip_p_of_units(units) <= ALPHA
+        helped += sum(units) > 0 and sign_flip_p_value(units) <= ALPHA
     return helped / experiments
 
 
+@cache
 def exact_detectable_difference(cases: int, runs: int, baseline: float = 0.5, power: float = POWER) -> float | None:
     """`detectable_difference` for the sign-flip test of fewer than `EXACT_UNDER` runs per case, by simulation."""
     if cases < 1 or runs < 1 or not 0 <= baseline < 1 or not 0 < power < 1:
@@ -315,6 +312,7 @@ def exact_detectable_difference(cases: int, runs: int, baseline: float = 0.5, po
 EXACT_SEARCH_LIMIT = 200  # cases past which `exact_cases_for` stops looking
 
 
+@cache
 def exact_cases_for(gain: float, runs: int, baseline: float = 0.5, power: float = POWER) -> int | None:
     """`cases_for` for the sign-flip test; None when `EXACT_SEARCH_LIMIT` cases are not enough."""
     if runs < 1 or not 0 <= baseline < 1 or not 0 < gain <= 1 - baseline or not 0 < power < 1:

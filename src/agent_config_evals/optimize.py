@@ -140,7 +140,7 @@ class OptimizeResult:
         if pairs is None:
             return None
         observed, replicates = paired_bootstrap(pairs, seed=self.seed)
-        return paired_judgement(pairs, observed, replicates, self.seed)
+        return paired_judgement(pairs, observed, replicates)
 
     @property
     def verdict(self) -> str | None:

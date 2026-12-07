@@ -215,10 +215,12 @@ def _obey_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
             f"  verdict        {was.get('verdict')} -> {now.get('verdict')}",
         ]
         cases_was = (was.get("with_artifact") or {}).get("cases") or {}
-        for case, result in ((now.get("with_artifact") or {}).get("cases") or {}).items():
+        cases_now = (now.get("with_artifact") or {}).get("cases") or {}
+        for case, result in cases_now.items():
             rate_was, rate_now = cases_was.get(case, {}).get("pass_at_1"), result.get("pass_at_1")
             if rate_was != rate_now:
                 lines.append(f"  {case}: {_pct(rate_was)} -> {_pct(rate_now)}")
+        lines += [f"  {case}: not in the new report" for case in cases_was if case not in cases_now]
     return lines + added + [f"not in the new report  {artifact}" for artifact in before]
 
 
@@ -231,7 +233,7 @@ def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     targets = {(t["kind"], t["target"]): t for t in old.get("targets") or []}
     prompts = {(p["kind"], p["target"], p["prompt"]): p for p in old.get("prompts") or []}
     for now in new.get("targets") or []:
-        was = targets.get((now["kind"], now["target"]), {})
+        was = targets.pop((now["kind"], now["target"]), {})
         moved = "  ".join(
             f"{key} {_pct(was.get(key))} -> {_pct(now.get(key))}{_delta(was.get(key), now.get(key))}"
             for key in ("precision", "recall")
@@ -240,9 +242,17 @@ def _route_lines(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
         for p in new.get("prompts") or []:
             if (p["kind"], p["target"]) != (now["kind"], now["target"]):
                 continue
-            q = prompts.get((p["kind"], p["target"], p["prompt"]))
+            q = prompts.pop((p["kind"], p["target"], p["prompt"]), None)
             if q is None:
                 lines.append(f"  new prompt  {p['prompt'][:70]}")
+            elif q.get("expected") != p.get("expected"):
+                reach = "should reach it" if p.get("expected") else "should not reach it"
+                lines.append(f"  now {reach}  rate {_pct(q.get('rate'))} -> {_pct(p.get('rate'))}  {p['prompt'][:70]}")
             elif q.get("rate") != p.get("rate"):
                 lines.append(f"  rate {_pct(q.get('rate'))} -> {_pct(p.get('rate'))}  {p['prompt'][:70]}")
-    return lines
+        lines += [
+            f"  not in the new report  {prompt[:70]}"
+            for kind, target, prompt in prompts
+            if (kind, target) == (now["kind"], now["target"])
+        ]
+    return lines + [f"not in the new report  {kind} {target}" for kind, target in targets]

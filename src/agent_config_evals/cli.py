@@ -410,7 +410,8 @@ def exact_test_line(pairs: int, p_value: float, unit: str = "case") -> str:
     """Where the verdict came from when it is not the interval printed above it."""
     return (
         f"fewer than {EXACT_UNDER} runs per {unit}: the verdict is from an exact sign-flip test over "
-        f"{pairs} {unit}(s), p = {p_value:.4f}; the interval is too narrow to judge by"
+        f"{pairs} {unit}(s), p {'under 0.0001' if p_value < 0.00005 else f'= {p_value:.4f}'}; "
+        "the interval is too narrow to judge by"
     )
 
 
@@ -595,8 +596,10 @@ def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: 
         lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
         if gain is not None and (smallest is None or smallest > gain):
             needed = exact_cases_for(gain, runs, baseline) if exact else cases_for(gain, runs, baseline)
-            wanted = f"more than {EXACT_SEARCH_LIMIT}" if needed is None else f"about {needed}"
-            lines.append(f"    a gain of {gain:.0%} needs {wanted} cases")
+            # The two estimates are worked out apart and can disagree by a case: never ask for cases it has.
+            if needed is None or needed > count:
+                wanted = f"more than {EXACT_SEARCH_LIMIT}" if needed is None else f"about {needed}"
+                lines.append(f"    a gain of {gain:.0%} needs {wanted} cases")
     if exact:
         lines.append(
             f"with fewer than {EXACT_UNDER} runs per case the verdict is from an exact test, which needs "
@@ -613,9 +616,13 @@ def cmd_power(args: argparse.Namespace) -> int:
     if not 0 <= args.baseline < 1:
         print("error: --baseline must be from 0 to under 1", file=sys.stderr)
         return EXIT_USAGE
-    if args.gain is not None and not 0 < args.gain <= 1 - args.baseline:
+    room = 1 - args.baseline
+    # 1 - 0.9 is a hair under 0.1 in binary, and a gain up to 100% is a fair question.
+    if args.gain is not None and not 0 < args.gain <= room + 1e-9:
         print(f"error: --gain must be above 0 and leave room over the baseline of {args.baseline}", file=sys.stderr)
         return EXIT_USAGE
+    if args.gain is not None:
+        args.gain = min(args.gain, room)
     suite = Path(args.suite)
     if _print_issues(validate_suite(suite, None)):
         return EXIT_INVALID

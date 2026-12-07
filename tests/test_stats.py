@@ -6,10 +6,12 @@ import random
 import pytest
 
 from agent_config_evals.stats import (
+    case_units,
     cases_needed,
     cohen_kappa,
     detectable_difference,
     holm,
+    min_exact_cases,
     paired_bootstrap,
     paired_bootstrap_diff_ci,
     paired_judgement,
@@ -172,32 +174,50 @@ def test_cases_that_cancel_out_show_no_difference_and_ask_for_no_cases() -> None
 
 
 @pytest.mark.parametrize(
-    ("differences", "expected"),
+    ("units", "expected"),
     [
-        ([1.0] * 10, 2 / 1024),
-        ([1.0, 1.0, 1.0], 0.25),
-        ([-0.5] * 6, 2 / 64),
-        ([0.5, -0.5], 1.0),
-        ([0.0, 0.0, 0.0], 1.0),
+        ([1] * 10, 2 / 1024),
+        ([1, 1, 1], 0.25),
+        ([-2] * 6, 2 / 64),
+        ([1, -1], 1.0),
+        ([0, 0, 0], 1.0),
         # A case with no difference cannot be flipped into one, so it does not make the result rarer.
-        ([0.2] * 6 + [0.0], 2 / 64),
-        # 3 and 1 against: the sums as far from zero as 2 are 3+1 and -3-1, and 3-1 with -3+1.
-        ([3.0, -1.0], 1.0),
-        ([3.0, 1.0, 1.0], 0.25),
+        ([1] * 6 + [0], 2 / 64),
+        # 3 and 1 against: every flip gives a sum as far from zero as 2.
+        ([3, -1], 1.0),
+        ([3, 1, 1], 0.25),
+        # Thirty cases are counted, not sampled.
+        ([1] * 30, 2 / 2**30),
+        ([1, -1] * 15, 1.0),
     ],
 )
-def test_the_sign_flip_p_value_counts_the_flips_as_far_from_zero_as_the_data(
-    differences: list[float], expected: float
-) -> None:
-    assert sign_flip_p_value(differences) == pytest.approx(expected)
+def test_the_sign_flip_p_value_counts_the_flips_as_far_from_zero_as_the_data(units: list[int], expected: float) -> None:
+    assert sign_flip_p_value(units) == expected
 
 
-def test_the_sign_flip_p_value_of_many_cases_is_sampled_and_never_zero() -> None:
-    p_value = sign_flip_p_value([1.0] * 30, seed=0)
+def test_the_sign_flip_p_value_is_what_listing_every_flip_gives() -> None:
+    rng = random.Random(0)
+    for _ in range(300):
+        units = [rng.randint(-3, 3) for _ in range(rng.randint(1, 10))]
+        observed = abs(sum(units))
+        as_far = sum(
+            abs(sum(unit if signs >> index & 1 else -unit for index, unit in enumerate(units))) >= observed
+            for signs in range(2 ** len(units))
+        )
+        assert sign_flip_p_value(units) == as_far / 2 ** len(units), units
 
-    assert 0 < p_value <= 1 / 10_000
-    assert sign_flip_p_value([1.0] * 30, seed=0) == p_value
-    assert sign_flip_p_value([1.0, -1.0] * 15, seed=0) == 1.0
+
+def test_the_differences_of_the_cases_become_whole_numbers_over_a_shared_denominator() -> None:
+    cases = [([True, True, False], [False]), ([True], [True, False]), ([False, False], [True, True])]
+
+    # Sixths: 2/3 - 0, 1 - 1/2, 0 - 1.
+    assert case_units(cases) == [4, 3, -6]
+
+
+@pytest.mark.parametrize(("family", "cases"), [(1, 6), (2, 7), (3, 7), (4, 8), (10, 9)])
+def test_the_fewest_cases_for_a_verdict_grow_with_the_comparisons_read_together(family: int, cases: int) -> None:
+    assert min_exact_cases(family) == cases
+    assert family * 2 / 2**cases <= 0.05 < family * 2 / 2 ** (cases - 1)
 
 
 def test_the_sign_flip_p_value_needs_a_case() -> None:
@@ -207,7 +227,7 @@ def test_the_sign_flip_p_value_needs_a_case() -> None:
 
 def judged(cases: list[tuple[list[bool], list[bool]]]) -> tuple[str, float]:
     observed, replicates = paired_bootstrap(cases, seed=0, iterations=2000)
-    return paired_judgement(cases, observed, replicates, seed=0)
+    return paired_judgement(cases, observed, replicates)
 
 
 @pytest.mark.parametrize("runs", [1, 2])
@@ -243,7 +263,7 @@ def test_one_run_per_case_with_no_effect_rarely_gets_a_verdict() -> None:
             base = rng.uniform(0.2, 0.7)
             cases.append(([rng.random() < base], [rng.random() < base]))
         observed, replicates = paired_bootstrap(cases, seed=experiment, iterations=400)
-        verdicts += paired_judgement(cases, observed, replicates, seed=experiment)[0] != "no clear difference"
+        verdicts += paired_judgement(cases, observed, replicates)[0] != "no clear difference"
 
     assert verdicts / 300 <= 0.05
 

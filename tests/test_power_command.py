@@ -80,6 +80,35 @@ def test_the_power_of_the_exact_test_is_what_simulated_suites_show() -> None:
     assert exact_test_power(6, 1, 0.0, 1.0) == 1.0
 
 
+def test_a_file_that_makes_the_agent_worse_is_never_counted_as_helping() -> None:
+    # Ten cases that all pass without the file and fail with it: far from zero, on the wrong side.
+    assert exact_test_power(10, 1, 1.0, -1.0) == 0.0
+
+
+def test_six_cases_from_a_baseline_of_half_cannot_show_any_gain_with_one_run() -> None:
+    # Six cases pass the floor, and with half the runs passing without the file they rarely all differ.
+    assert exact_detectable_difference(6, 1, 0.5) is None
+    assert power_lines(cases(a=6), runs=1, baseline=0.5)[0] == "  a.md  6 case(s) x 1 run(s): too few to show any gain"
+
+
+def test_power_never_asks_for_cases_the_artifact_has() -> None:
+    # The gain shown and the cases needed are estimated apart, and at 45 cases they disagreed by one.
+    lines = power_lines(cases(a=45), runs=1, baseline=0.2, gain=0.3)
+
+    assert lines[0] == "  a.md  45 case(s) x 1 run(s): shows a gain of 30% or more"
+    assert not any("a gain of 30% needs" in line for line in lines)
+
+
+def test_a_gain_that_fills_the_room_over_the_baseline_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    suite = suite_at(tmp_path / "suite", a="dev")
+
+    code = main(["power", str(suite), "--baseline", "0.9", "--gain", "0.1"])
+
+    assert (code, capsys.readouterr().err) == (0, "")
+
+
 def test_the_gain_the_exact_test_shows_reaches_the_power_asked_for() -> None:
     smallest = exact_detectable_difference(20, 1, 0.0)
 
