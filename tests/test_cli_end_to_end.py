@@ -224,7 +224,7 @@ def test_regrade_refuses_other_reports(work: Path, capsys: pytest.CaptureFixture
     run(capsys, "triggers", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out))
     triggers_report, _ = report(out, "triggers")
     code, _, stderr = run(capsys, "regrade", str(triggers_report), str(work / "demo"), "--claude-bin", FAKE)
-    assert (code, stderr) == (2, f"error: {triggers_report} is not a compare report\n")
+    assert (code, stderr) == (2, f"error: {triggers_report} is not a compare or obey report\n")
     run(capsys, "compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out))
     compare_report, _ = report(out, "compare")
     code, _, stderr = run(capsys, "regrade", str(compare_report), str(work / "helper"), "--claude-bin", FAKE)

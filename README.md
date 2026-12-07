@@ -280,7 +280,7 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `agent-config-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
-`obey` writes its own report format. `diff` reads it, and `regrade` does not yet. It runs `--split test` cases but does not count how often you have looked at them.
+`obey` writes its own report format, which `diff` and `regrade` read. It runs `--split test` cases but does not count how often you have looked at them.
 
 ### How many cases a verdict needs
 
@@ -472,6 +472,14 @@ uv run agent-config-evals regrade runs/<timestamp>-compare/compare.json examples
 ```
 
 Only the judge calls cost anything, so the effect of a new grader is not mixed with the agent's run-to-run variance. A stored answer was written for one prompt and one set of `files/`, so each report records a sha256 of both per case, and `regrade` refuses a case whose prompt or files changed since. A report from before 0.5.0 has no such record and is accepted only while `evals/` is byte-identical to the one that produced it. The new report keeps the source's `meta`, adds `judge_model`, `evals_sha256` and a `regrade_of` block with the source's sha256 and agent cost, and `diff` compares the two.
+
+An `obey` report is graded the same way, with the suite in place of the skill:
+
+```sh
+uv run agent-config-evals regrade runs/<timestamp>-obey/obey.json examples/git-conventions/suite
+```
+
+Each artifact is judged again and the adjustment over the artifacts is worked out again. A case added to the suite after the run is left out, and a case that is gone, that moved to another artifact, or whose prompt or files changed is refused. The new report records `suite_sha256` of the suite that graded it.
 
 ## Compare two runs
 

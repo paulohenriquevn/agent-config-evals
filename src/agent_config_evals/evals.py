@@ -762,13 +762,17 @@ def run_obey(
         compared.case_fingerprints = {case.name: case_fingerprint(case) for case in tested}
         _add_pairwise(compared, tested, pair_judge, workers)
         report.artifacts.append(compared)
+    _judge_together(report)
+    return report
+
+
+def _judge_together(report: ObeyReport) -> None:
+    """Several artifacts are judged in one run, so each verdict has to survive the others being there."""
     if len(report.artifacts) > 1:
-        # Several artifacts are judged in one run, so each verdict has to survive the others being there.
         adjusted = holm([compared.p_value() or 1.0 for compared in report.artifacts])
         for compared, p_value in zip(report.artifacts, adjusted, strict=True):
             compared.p_value_holm = p_value
             compared.family = len(report.artifacts)
-    return report
 
 
 # --- regrade ----------------------------------------------------------------------------------
@@ -800,7 +804,9 @@ def _stored_run(run: dict[str, Any]) -> RunRecord:
     )
 
 
-def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_same_evals: bool = False) -> None:
+def check_regradable(
+    source: dict[str, Any], cases: list[OutcomeCase], trust_same_evals: bool = False, command: str = "compare"
+) -> None:
     """Raise unless every case in the report exists now and its agent saw the same prompt and files.
 
     `trust_same_evals` admits a report written before case fingerprints existed; the caller sets it only
@@ -835,7 +841,7 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
     if unrecorded:
         raise RegradeError(
             f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before version 0.9.0), "
-            "so checks on commands, tools and files cannot grade it; run compare again"
+            f"so checks on commands, tools and files cannot grade it; run {command} again"
         )
     stored = source.get("cases")
     if stored is None:
@@ -854,7 +860,7 @@ def check_regradable(source: dict[str, Any], cases: list[OutcomeCase], trust_sam
                 changed.append(f"{name} ({label})")
     if changed:
         raise RegradeError(
-            f"the agent saw a different prompt or files for: {', '.join(changed)}; run compare again for these cases"
+            f"the agent saw a different prompt or files for: {', '.join(changed)}; run {command} again for these cases"
         )
 
 
@@ -868,28 +874,79 @@ def run_regrade(
 ) -> CompareReport:
     """Grade the answers stored in a compare report with the current checks and judges. No agent runs."""
     check_regradable(source, cases, trust_same_evals)
+    if source.get("with_skill") is None:
+        raise RegradeError("the report has no with_skill arm")
+    return _regraded(
+        str(source.get("skill")), source, ("with_skill", "without_skill"), cases, judge, pair_judge, workers
+    )
+
+
+def _regraded(
+    name: str,
+    source: dict[str, Any],
+    arms: tuple[str, str],
+    cases: list[OutcomeCase],
+    judge: Judge | None,
+    pair_judge: PairJudge | None,
+    workers: int,
+) -> CompareReport:
+    """The comparison stored under the two `arms` of `source`, with every run graded by the current `cases`."""
     current = {case.name: case for case in cases}
 
-    def arm(data: dict[str, Any] | None, default_name: str) -> ArmResults | None:
+    def arm(key: str) -> ArmResults | None:
+        data = source.get(key)
         if data is None:
             return None
-        runs = data.get("runs", [])
-        jobs = [lambda run=run: evaluate_case(current[run["case"]], _stored_run(run), judge) for run in runs]
-        return ArmResults(data.get("name", default_name), run_jobs(jobs, workers))
+        jobs = [
+            lambda run=run: evaluate_case(current[run["case"]], _stored_run(run), judge) for run in data.get("runs", [])
+        ]
+        return ArmResults(data.get("name", key), run_jobs(jobs, workers))
 
-    with_skill = arm(source.get("with_skill"), "with_skill")
-    if with_skill is None:
-        raise RegradeError("the report has no with_skill arm")
-    report = CompareReport(
-        str(source.get("skill")),
-        with_skill,
-        arm(source.get("without_skill"), "without_skill"),
-        int(source.get("seed") or 0),
-        int(source.get("n") or 0),
-    )
-    used = [current[name] for name in dict.fromkeys(r.case for r in with_skill.results)]
+    with_arm = arm(arms[0])
+    assert with_arm is not None, "the caller checked that the report has the first arm"
+    report = CompareReport(name, with_arm, arm(arms[1]), int(source.get("seed") or 0), int(source.get("n") or 0))
+    used = [current[name] for name in dict.fromkeys(r.case for r in with_arm.results)]
     report.case_fingerprints = {case.name: case_fingerprint(case) for case in used}
     _add_pairwise(report, used, pair_judge, workers)
+    return report
+
+
+def run_regrade_obey(
+    source: dict[str, Any],
+    cases: list[OutcomeCase],
+    judge: Judge | None,
+    pair_judge: PairJudge | None = None,
+    workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
+) -> ObeyReport:
+    """Grade the answers stored in an obey report with the current checks and judges of its suite. No agent runs."""
+    artifacts = source.get("artifacts") or []
+    if not artifacts:
+        raise RegradeError("the report has no artifacts")
+    current = {case.name: case for case in cases}
+    report = ObeyReport(str(source.get("config")), [], int(source.get("seed") or 0), int(source.get("n") or 0))
+    for stored in artifacts:
+        name = stored["artifact"]
+        if not stored.get("with_artifact") or not stored.get("without_artifact"):
+            raise RegradeError(f"{name}: the report lacks one of its two arms")
+        moved = [
+            f"{case} (now about {current[case].artifact})"
+            for case in stored.get("fingerprints") or {}
+            if case in current and current[case].artifact != name
+        ]
+        if moved:
+            raise RegradeError(f"{name}: cases that are about another artifact in the suite: {', '.join(moved)}")
+        compared = {
+            "with_skill": stored["with_artifact"],
+            "without_skill": stored["without_artifact"],
+            "cases": stored.get("fingerprints") or {},
+            "seed": source.get("seed"),
+            "n": source.get("n"),
+        }
+        check_regradable(compared, cases, command="obey")
+        report.artifacts.append(
+            _regraded(name, compared, ("with_skill", "without_skill"), cases, judge, pair_judge, workers)
+        )
+    _judge_together(report)
     return report
 
 

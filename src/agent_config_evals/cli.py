@@ -37,12 +37,13 @@ from .evals import (
     run_compare,
     run_obey,
     run_regrade,
+    run_regrade_obey,
     run_route,
     run_triggers,
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
-from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tree_hash
+from .receipt import DiffError, build_config_meta, build_meta, diff_reports, dir_hash, tree_hash
 from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_lines, to_junit
 from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
@@ -692,20 +693,73 @@ def _case_test_set(cases: list[OutcomeCase]) -> str | None:
     return _test_set_hash([(case_prompt_hash(case), case_files_hash(case)) for case in test_cases])
 
 
+def _regrade_receipt(
+    args: argparse.Namespace, source_meta: dict[str, Any], runs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What a regraded report says about itself: the judge of now, and the report its answers came from."""
+    return {
+        "agent_config_evals_version": __version__,
+        "judge_model": args.model,
+        "judge_cli": cli_version(args.claude_bin),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "regrade_of": {
+            "report": str(Path(args.report).resolve()),
+            "report_sha256": hashlib.sha256(Path(args.report).read_bytes()).hexdigest(),
+            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
+            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
+            or sum(run.get("cost_usd") or 0.0 for run in runs),
+        },
+    }
+
+
+def _regrade_obey(args: argparse.Namespace, source: dict[str, Any]) -> int:
+    suite = Path(args.skill)
+    if _print_issues(validate_suite(suite, None)):
+        return EXIT_INVALID
+    judge_runner = _judge_runner(args)
+    try:
+        report = run_regrade_obey(
+            source,
+            load_suite(suite),
+            ClaudeJudge(judge_runner),
+            pair_judge=ClaudePairJudge(judge_runner),
+            workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
+        )
+    except RegradeError as exc:
+        print(f"error: cannot regrade {args.report}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print_obey(report)
+    print(f"answers reused from {args.report}; the cost above is the judges only")
+    source_meta = source.get("meta") or {}
+    runs = [
+        run
+        for artifact in source["artifacts"]
+        for arm in ("with_artifact", "without_artifact")
+        for run in artifact[arm].get("runs", [])
+    ]
+    data = report.to_dict()
+    data["meta"] = {**source_meta, "suite_sha256": dir_hash(suite), **_regrade_receipt(args, source_meta, runs)}
+    print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='obey')}")
+    return obey_exit_code(report)
+
+
 def cmd_regrade(args: argparse.Namespace) -> int:
     try:
         source = _load_json(args.report)
-        skill = load_skill(Path(args.skill))
     except DiffError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    source_meta = source.get("meta") or {}
+    if source_meta.get("command") == "obey":
+        return _regrade_obey(args, source)
+    if source_meta.get("command") != "compare":
+        print(f"error: {args.report} is not a compare or obey report", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        skill = load_skill(Path(args.skill))
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
-    source_meta = source.get("meta") or {}
-    if source_meta.get("command") != "compare":
-        print(f"error: {args.report} is not a compare report", file=sys.stderr)
-        return EXIT_USAGE
     if source.get("skill") != skill.name:
         print(f"error: {args.report} is a report of skill {source.get('skill')!r}, not {skill.name!r}", file=sys.stderr)
         return EXIT_USAGE
@@ -726,26 +780,8 @@ def cmd_regrade(args: argparse.Namespace) -> int:
     print_compare(report)
     print(f"answers reused from {args.report}; the cost above is the judges only")
     data = report.to_dict()
-    source_bytes = Path(args.report).read_bytes()
-    data["meta"] = {
-        **source_meta,
-        "agent_config_evals_version": __version__,
-        "evals_sha256": evals_now,
-        "judge_model": args.model,
-        "judge_cli": cli_version(args.claude_bin),
-        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "regrade_of": {
-            "report": str(Path(args.report).resolve()),
-            "report_sha256": hashlib.sha256(source_bytes).hexdigest(),
-            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
-            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
-            or sum(
-                run.get("cost_usd") or 0.0
-                for arm in ("with_skill", "without_skill")
-                for run in (source.get(arm) or {}).get("runs", [])
-            ),
-        },
-    }
+    runs = [run for arm in ("with_skill", "without_skill") for run in (source.get(arm) or {}).get("runs", [])]
+    data["meta"] = {**source_meta, "evals_sha256": evals_now, **_regrade_receipt(args, source_meta, runs)}
     regraded_cases = [case for case in load_cases(skill.path) if case.name in report.case_fingerprints]
     _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(regraded_cases))
     print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
@@ -1181,9 +1217,13 @@ def build_parser() -> argparse.ArgumentParser:
     tool_options(p)
     p.set_defaults(func=cmd_route)
 
-    p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
-    p.add_argument("report", help="compare.json written by compare or regrade")
-    p.add_argument("skill", help="the skill directory whose current checks and judges grade the answers")
+    p = sub.add_parser("regrade", help="grade the answers of a compare or obey report again, without running the agent")
+    p.add_argument("report", help="compare.json or obey.json written by compare, obey or regrade")
+    p.add_argument(
+        "skill",
+        metavar="checks",
+        help="what grades the answers now: the skill directory of a compare report, the suite of an obey report",
+    )
     claude_options(p)
     p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_regrade)

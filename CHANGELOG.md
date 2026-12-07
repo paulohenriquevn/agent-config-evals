@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- `regrade` reads the reports of `obey`: the stored answers are graded by the suite as it is now, with no agent run, and the adjustment over the artifacts is worked out again. (#98)
+
 ## [0.11.0] - 2026-12-07
 
 ### Added
