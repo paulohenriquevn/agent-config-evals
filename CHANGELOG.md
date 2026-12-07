@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-07
+
 ### Added
 
 - `diff` reads the reports of `obey` and `route`: what changed in the setup, then each artifact or target with the cases and prompts whose rate moved. (#88)
@@ -183,7 +185,8 @@ No changes to the package. This release carries the README update to the default
 - Deterministic checks (`contains`, `not_contains`, `regex`, `not_regex`) and an LLM `rubric` check graded through `claude` (#1).
 - Runs block Bash, Write, Edit, NotebookEdit, WebFetch and WebSearch by default, and reports sum the cost of every run, judge calls included (#1).
 
-[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/paulohenriquevn/agent-config-evals/compare/v0.8.0...v0.8.1
