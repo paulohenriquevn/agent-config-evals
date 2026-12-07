@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,83 @@ def run_jobs(jobs: Sequence[Callable[[], T]], workers: int) -> list[T]:
         return [job() for job in jobs]
     with ThreadPoolExecutor(max_workers=workers) as pool:  # pragma: no mutate
         return list(pool.map(lambda job: job(), jobs))
+
+
+class CostCapError(Exception):
+    """The cost cap stopped the run before one case or prompt had every run it needs."""
+
+
+@dataclass
+class Cut:
+    """What a cost cap kept a run from finishing. The report covers the cases or prompts that had every run."""
+
+    max_cost_usd: float
+    not_run: list[str]  # the cases or prompts left out, whether some of their runs finished or none did
+    discarded_runs: int = 0  # runs that finished for a case or prompt the cap kept from finishing
+    discarded_cost_usd: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "max_cost_usd": self.max_cost_usd,
+            "not_run": self.not_run,
+            "discarded_runs": self.discarded_runs,
+            "discarded_cost_usd": self.discarded_cost_usd,
+        }
+
+
+def _discarded(cut: Cut | None) -> float:
+    """What was paid for runs the report leaves out: they are part of what the run cost."""
+    return 0.0 if cut is None else cut.discarded_cost_usd
+
+
+def _cut_dict(cut: Cut | None) -> dict[str, Any] | None:
+    return None if cut is None else cut.to_dict()
+
+
+def run_units(
+    units: Sequence[tuple[str, Sequence[Callable[[], T]]]],
+    workers: int,
+    max_cost_usd: float | None,
+    cost: Callable[[T], float],
+) -> tuple[list[list[T] | None], Cut | None]:
+    """Run the jobs of each named unit, a case or a prompt, and stop starting jobs once `max_cost_usd` is spent.
+
+    A unit comes back as None unless every job of it ran: half of a comparison says nothing. The jobs in
+    flight when the cap is reached finish, so the total can pass the cap by up to `workers` runs.
+    """
+    spent = 0.0
+    lock = threading.Lock()
+    skipped = object()
+
+    def guarded(job: Callable[[], T]) -> Any:
+        nonlocal spent
+        with lock:
+            if max_cost_usd is not None and spent >= max_cost_usd:
+                return skipped
+        result = job()
+        with lock:
+            spent += cost(result)
+        return result
+
+    flat = run_jobs([partial(guarded, job) for _, jobs in units for job in jobs], workers)
+    done: list[list[T] | None] = []
+    cut = Cut(max_cost_usd or 0.0, [])
+    start = 0
+    for name, jobs in units:
+        ran = [result for result in flat[start : start + len(jobs)] if result is not skipped]
+        start += len(jobs)
+        if len(ran) == len(jobs):
+            done.append(ran)
+            continue
+        done.append(None)
+        cut.not_run.append(name)
+        cut.discarded_runs += len(ran)
+        cut.discarded_cost_usd += sum(cost(result) for result in ran)
+    if not cut.not_run:
+        return done, None
+    if all(unit is None for unit in done):
+        raise CostCapError(f"the cost cap of ${max_cost_usd} was reached before any case or prompt had all its runs")
+    return done, cut
 
 
 def _interval_dict(successes: int, total: int) -> dict[str, float] | None:
@@ -90,6 +168,7 @@ class TriggerReport:
     skill: str
     results: list[TriggerResult]
     records: list[RunRecord] = field(default_factory=list, repr=False)
+    cut: Cut | None = None  # set when a cost cap stopped the run
 
     def _counts(self) -> tuple[int, int, int]:
         tp = sum(r.fired for r in self.results if r.should_trigger)
@@ -119,7 +198,7 @@ class TriggerReport:
 
     @property
     def cost_usd(self) -> float:
-        return sum(r.cost_usd for r in self.results)
+        return sum(r.cost_usd for r in self.results) + _discarded(self.cut)
 
     def to_dict(self) -> dict[str, Any]:
         won, total = self.routing
@@ -130,6 +209,7 @@ class TriggerReport:
             "routing": None if not total else {"owner_won": won, "runs": total, "rate": rate(won, total)},
             "errors": self.errors,
             "cost_usd": self.cost_usd,
+            "stopped_at_cost_cap": _cut_dict(self.cut),
             "prompts": [r.to_dict() for r in self.results],
         }
 
@@ -140,13 +220,16 @@ def run_triggers(
     runner: Runner,
     n: int,
     workers: int = 1,  # pragma: no mutate
+    max_cost_usd: float | None = None,
 ) -> TriggerReport:
-    jobs = [lambda case=case: runner(case.prompt, skill) for case in cases for _ in range(n)]
-    records = run_jobs(jobs, workers)
+    units = [(case.prompt, [lambda case=case: runner(case.prompt, skill) for _ in range(n)]) for case in cases]
+    ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd)
     results = []
-    for i, case in enumerate(cases):
+    for case, records_of_case in zip(cases, ran, strict=True):
+        if records_of_case is None:
+            continue
         result = TriggerResult(prompt=case.prompt, should_trigger=case.should_trigger, owner=case.owner)
-        for record in records[i * n : (i + 1) * n]:
+        for record in records_of_case:
             result.cost_usd += record.cost_usd
             if record.is_error:
                 result.errors += 1  # an errored run says nothing about triggering
@@ -159,7 +242,8 @@ def run_triggers(
             if case.owner and record.fired(case.owner) and not fired:
                 result.owner_fired += 1
         results.append(result)
-    return TriggerReport(skill=skill.name, results=results, records=records)
+    records = [record for records_of_case in ran if records_of_case is not None for record in records_of_case]
+    return TriggerReport(skill=skill.name, results=results, records=records, cut=cut)
 
 
 # --- compare ----------------------------------------------------------------------------------
@@ -312,6 +396,7 @@ class CompareReport:
     p_value_holm: float | None = None
     # How many comparisons were read together, this one included.
     family: int = 1
+    cut: Cut | None = None  # set when a cost cap stopped the run
     # The last bootstrap and the runs it was drawn from: a report is asked for its interval many times.
     _drawn: tuple[Any, tuple[float, list[float]]] | None = field(default=None, repr=False, compare=False)
 
@@ -394,6 +479,7 @@ class CompareReport:
             self.with_skill.cost_usd
             + (self.without_skill.cost_usd if self.without_skill else 0.0)
             + sum(p.cost_usd for p in self.pairwise)
+            + _discarded(self.cut)
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -421,6 +507,7 @@ class CompareReport:
             "verdict": self.verdict,
             "pairwise": [p.to_dict() for p in self.pairwise],
             "cost_usd": self.cost_usd,
+            "stopped_at_cost_cap": _cut_dict(self.cut),
             "cases": self.case_fingerprints,
         }
 
@@ -502,23 +589,33 @@ def run_compare(
     workers: int = 1,
     pair_judge: PairJudge | None = None,
     baseline_skill: Skill | None = None,
+    max_cost_usd: float | None = None,
 ) -> CompareReport:
     """Run every case with the skill and, as the baseline, without it or with `baseline_skill`."""
     if baseline_skill is not None and baseline_skill.name != skill.name:
         raise ValueError(f"baseline skill is named {baseline_skill.name!r}, expected {skill.name!r}")
     arms = [("with_skill", skill)] + ([("without_skill", baseline_skill)] if baseline else [])
-    jobs = [
-        lambda case=case, arm_skill=arm_skill: evaluate_case(case, run_case(runner, case, arm_skill), judge)
-        for _, arm_skill in arms
+    # Case by case, so that a run stopped by the cost cap leaves whole cases and not one arm without the other.
+    units = [
+        (
+            case.name,
+            [
+                lambda case=case, arm_skill=arm_skill: evaluate_case(case, run_case(runner, case, arm_skill), judge)
+                for _, arm_skill in arms
+                for _ in range(n)
+            ],
+        )
         for case in cases
-        for _ in range(n)
     ]
-    outcomes = run_jobs(jobs, workers)
-    per_arm = len(cases) * n
-    results = {name: ArmResults(name, outcomes[i * per_arm : (i + 1) * per_arm]) for i, (name, _) in enumerate(arms)}
-    report = CompareReport(skill.name, results["with_skill"], results.get("without_skill"), seed, n)
-    report.case_fingerprints = {case.name: case_fingerprint(case) for case in cases}
-    _add_pairwise(report, cases, pair_judge, workers)
+    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
+    finished = [(case, outcomes) for case, outcomes in zip(cases, ran, strict=True) if outcomes is not None]
+    results = {
+        name: ArmResults(name, [r for _, outcomes in finished for r in outcomes[i * n : (i + 1) * n]])
+        for i, (name, _) in enumerate(arms)
+    }
+    report = CompareReport(skill.name, results["with_skill"], results.get("without_skill"), seed, n, cut=cut)
+    report.case_fingerprints = {case.name: case_fingerprint(case) for case, _ in finished}
+    _add_pairwise(report, [case for case, _ in finished], pair_judge, workers)
     return report
 
 
@@ -575,6 +672,7 @@ class RouteReport:
     results: list[RouteResult]
     n: int
     records: list[RunRecord] = field(default_factory=list, repr=False)
+    cut: Cut | None = None  # set when a cost cap stopped the run
 
     def targets(self) -> list[tuple[str, str, float | None, float | None]]:
         """(kind, target, precision, recall) for each subagent or file, in the order they first appear."""
@@ -602,7 +700,7 @@ class RouteReport:
 
     @property
     def cost_usd(self) -> float:
-        return sum(r.cost_usd for r in self.results)
+        return sum(r.cost_usd for r in self.results) + _discarded(self.cut)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -612,6 +710,7 @@ class RouteReport:
             "recall": self.recall,
             "errors": self.errors,
             "cost_usd": self.cost_usd,
+            "stopped_at_cost_cap": _cut_dict(self.cut),
             "targets": [
                 {"kind": kind, "target": target, "precision": precision, "recall": recall}
                 for kind, target, precision, recall in self.targets()
@@ -627,18 +726,24 @@ def run_route(
     n: int,
     workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
     files: Path | None = None,
+    max_cost_usd: float | None = None,
 ) -> RouteReport:
     """Run every prompt with the whole configuration and count the subagent calls and the file loads.
 
     `files` is a project the prompts work on, copied into every run: a rule with `paths` loads only when
     the agent reads a file that matches.
     """
-    jobs = [lambda case=case: runner.run_config(case.prompt, config, None, files) for case in cases for _ in range(n)]
-    records = run_jobs(jobs, workers)
+    units = [
+        (case.prompt, [lambda case=case: runner.run_config(case.prompt, config, None, files) for _ in range(n)])
+        for case in cases
+    ]
+    ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd)
     results = []
-    for i, case in enumerate(cases):
+    for case, records_of_case in zip(cases, ran, strict=True):
+        if records_of_case is None:
+            continue
         result = RouteResult(case)
-        for record in records[i * n : (i + 1) * n]:
+        for record in records_of_case:
             result.cost_usd += record.cost_usd
             if record.is_error:
                 result.errors += 1  # an errored run says nothing about routing
@@ -653,7 +758,8 @@ def run_route(
             result.seen.update(set(observed))
             result.hits += int(case.target in observed)
         results.append(result)
-    return RouteReport(str(config.root), results, n, records)
+    records = [record for records_of_case in ran if records_of_case is not None for record in records_of_case]
+    return RouteReport(str(config.root), results, n, records, cut=cut)
 
 
 # --- obey -------------------------------------------------------------------------------------
@@ -670,6 +776,7 @@ class ObeyReport:
     artifacts: list[CompareReport]
     seed: int
     n: int
+    cut: Cut | None = None  # set when a cost cap stopped the run
 
     @property
     def verdict(self) -> str:
@@ -682,7 +789,7 @@ class ObeyReport:
 
     @property
     def cost_usd(self) -> float:
-        return sum(artifact.cost_usd for artifact in self.artifacts)
+        return sum(artifact.cost_usd for artifact in self.artifacts) + _discarded(self.cut)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -691,6 +798,7 @@ class ObeyReport:
             "n": self.n,
             "verdict": self.verdict,
             "cost_usd": self.cost_usd,
+            "stopped_at_cost_cap": _cut_dict(self.cut),
             "artifacts": [_artifact_dict(artifact) for artifact in self.artifacts],
         }
 
@@ -725,6 +833,7 @@ def run_obey(
     seed: int = 0,  # pragma: no mutate (at 10,000 iterations the interval barely moves with the seed)
     workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
     pair_judge: PairJudge | None = None,
+    max_cost_usd: float | None = None,
 ) -> ObeyReport:
     """Run every case with the whole configuration and with the configuration minus the case's artifact.
 
@@ -736,26 +845,35 @@ def run_obey(
             raise ValueError(f"case {case.name}: no artifact")
         if not config.has(case.artifact):
             raise ValueError(f"case {case.name}: artifact {case.artifact} is not in the configuration")
-    jobs = [
-        lambda case=case, ablated=ablated: evaluate_case(
-            case,
-            runner.run_config(case.prompt, config, case.artifact if ablated else None, case.files, capture_paths(case)),
-            judge,
+    # Case by case, so that a run stopped by the cost cap leaves whole cases and not one arm without the other.
+    units = [
+        (
+            case.name,
+            [
+                lambda case=case, ablated=ablated: evaluate_case(
+                    case,
+                    runner.run_config(
+                        case.prompt, config, case.artifact if ablated else None, case.files, capture_paths(case)
+                    ),
+                    judge,
+                )
+                for ablated in (False, True)
+                for _ in range(n)
+            ],
         )
-        for ablated in (False, True)
         for case in cases
-        for _ in range(n)
     ]
-    outcomes = run_jobs(jobs, workers)
-    per_arm = len(cases) * n
-    report = ObeyReport(str(config.root), [], seed, n)
+    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
+    finished = {case.name: outcomes for case, outcomes in zip(cases, ran, strict=True) if outcomes is not None}
+    report = ObeyReport(str(config.root), [], seed, n, cut=cut)
     for artifact in dict.fromkeys(case.artifact for case in cases if case.artifact is not None):
-        tested = [case for case in cases if case.artifact == artifact]
-        names = {case.name for case in tested}
+        tested = [case for case in cases if case.artifact == artifact and case.name in finished]
+        if not tested:
+            continue  # the cap left this artifact without one whole case; `cut.not_run` names its cases
         compared = CompareReport(
             artifact,
-            ArmResults("with_artifact", [r for r in outcomes[:per_arm] if r.case in names]),
-            ArmResults("without_artifact", [r for r in outcomes[per_arm:] if r.case in names]),
+            ArmResults("with_artifact", [r for case in tested for r in finished[case.name][:n]]),
+            ArmResults("without_artifact", [r for case in tested for r in finished[case.name][n:]]),
             seed,
             n,
         )

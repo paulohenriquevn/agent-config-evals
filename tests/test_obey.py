@@ -95,12 +95,13 @@ def test_obey_runs_each_case_with_the_full_configuration_and_without_its_artifac
     run_obey(config, cases, runner, None, n=2)
 
     assert runner.calls == [
+        # Case by case: a run stopped by a cost cap then leaves whole cases.
         ("create the branch for a", None),
         ("create the branch for a", None),
-        ("create the branch for b", None),
-        ("create the branch for b", None),
         ("create the branch for a", "CLAUDE.md"),
         ("create the branch for a", "CLAUDE.md"),
+        ("create the branch for b", None),
+        ("create the branch for b", None),
         ("create the branch for b", ".claude/rules/style.md"),
         ("create the branch for b", ".claude/rules/style.md"),
     ]

@@ -117,13 +117,14 @@ def test_compare_runs_the_case_prompt_in_each_arm(skill: Skill, tmp_path: Path) 
     files.mkdir()
     runner = _texts("GOOD", "bad")
     run_compare(skill, [_case(), OutcomeCase("d", "Second?", [Check("contains", "x")], files=files)], runner, None, 1)
+    # Case by case: a run stopped by a cost cap then leaves whole cases.
     assert runner.calls == [
         ("What is the code?", "demo"),
-        ("Second?", "demo"),
         ("What is the code?", None),
+        ("Second?", "demo"),
         ("Second?", None),
     ]
-    assert runner.files == [None, files, None, files]
+    assert runner.files == [None, None, files, files]
 
 
 def test_compare_refuses_a_baseline_of_another_skill(skill: Skill) -> None:

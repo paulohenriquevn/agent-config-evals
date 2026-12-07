@@ -26,6 +26,8 @@ from .draft import failed as draft_failed
 from .evals import (
     CalibrationReport,
     CompareReport,
+    CostCapError,
+    Cut,
     LabeledAnswer,
     ObeyReport,
     RegradeError,
@@ -111,6 +113,26 @@ def obey_exit_code(report: ObeyReport) -> int:
     """The worst artifact decides: 5 no result, 4 one hurts, 3 one shows no clear difference, 0 all help."""
     codes = {compare_exit_code(artifact) for artifact in report.artifacts}
     return next((code for code in (EXIT_INFRASTRUCTURE, EXIT_WORSE, EXIT_INCONCLUSIVE) if code in codes), EXIT_OK)
+
+
+def cut_line(cut: Cut, unit: str) -> str:
+    """What a run stopped by its cost cap left out, for the person who reads only the terminal."""
+    left = f"{len(cut.not_run)} {unit}(s) left out: {', '.join(name[:40] for name in cut.not_run[:5])}"
+    more = f" and {len(cut.not_run) - 5} more" if len(cut.not_run) > 5 else ""
+    paid = (
+        f"; {cut.discarded_runs} run(s) of them finished and are not in the results (${cut.discarded_cost_usd:.4f})"
+        if cut.discarded_runs
+        else ""
+    )
+    return f"stopped at the cost cap of ${cut.max_cost_usd}: {left}{more}{paid}"
+
+
+def _cut_exit(cut: Cut | None, unit: str, code: int) -> int:
+    """A run cut short did not measure what was asked: it never exits 0."""
+    if cut is None:
+        return code
+    print(cut_line(cut, unit), file=sys.stderr)
+    return code or EXIT_INCONCLUSIVE
 
 
 def _pct(value: float | None) -> str:
@@ -355,7 +377,7 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     neighbours = _neighbours(args)
     memory = _memory(args)
     runner = ClaudeRunner(_config(args, neighbours, memory))
-    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs)
+    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs, max_cost_usd=args.max_cost_usd)
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
@@ -370,8 +392,9 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     data["meta"]["split"] = args.split
     test_set = _trigger_test_set(triggers)
     _record_test_exposure(data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, test_set)
+    data["meta"]["max_cost_usd"] = args.max_cost_usd
     print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
-    return EXIT_OK
+    return _cut_exit(report.cut, "prompt", EXIT_OK)
 
 
 def _num(v: float | None, fmt: str = ".0f") -> str:
@@ -480,6 +503,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         workers=args.jobs,
         pair_judge=ClaudePairJudge(judge_runner),
         baseline_skill=baseline_skill,
+        max_cost_usd=args.max_cost_usd,
     )
     if baseline_skill is not None:
         assert report.without_skill is not None, "a baseline version always runs the second arm"
@@ -501,8 +525,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
     _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(cases))
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
+    data["meta"]["max_cost_usd"] = args.max_cost_usd
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
-    return _report_exit(report)
+    return _cut_exit(report.cut, "case", _report_exit(report))
 
 
 def above_alpha(p_value: float | None) -> str:
@@ -583,6 +608,7 @@ def cmd_obey(args: argparse.Namespace) -> int:
         seed=args.seed,
         workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
         pair_judge=ClaudePairJudge(judge_runner),
+        max_cost_usd=args.max_cost_usd,
     )
     print_obey(report)
     data = report.to_dict()
@@ -594,9 +620,10 @@ def cmd_obey(args: argparse.Namespace) -> int:
         split=args.split,
         allow_tools=sorted(args.allow_tools),
         sandbox=run_config.sandbox,
+        max_cost_usd=args.max_cost_usd,
     )
     print(f"report: {_write_report(Path(args.out), 'obey', data)}")
-    return obey_exit_code(report)
+    return _cut_exit(report.cut, "case", obey_exit_code(report))
 
 
 # What `draft` assumes when it says what its suite could show: the defaults of `obey` and `power`, and a gain
@@ -695,15 +722,17 @@ def cmd_route(args: argparse.Namespace) -> int:
     run_config.record_instructions = True
     runner = ClaudeRunner(run_config)
     workers = args.jobs  # pragma: no mutate (parallelism does not change the results)
-    report = run_route(config, load_routing(suite), runner, args.n, workers, routing_files(suite))
+    report = run_route(config, load_routing(suite), runner, args.n, workers, routing_files(suite), args.max_cost_usd)
     print_route(report)
     data = report.to_dict()
     data["meta"] = build_config_meta(
         "route", config.sha256(), suite, report.records, cli_version(args.claude_bin), args.n, None
     )
-    data["meta"].update(allow_tools=sorted(args.allow_tools), sandbox=run_config.sandbox)
+    data["meta"].update(
+        allow_tools=sorted(args.allow_tools), sandbox=run_config.sandbox, max_cost_usd=args.max_cost_usd
+    )
     print(f"report: {_write_report(Path(args.out), 'route', data)}")
-    return EXIT_OK
+    return _cut_exit(report.cut, "prompt", EXIT_OK)
 
 
 def _case_test_set(cases: list[OutcomeCase]) -> str | None:
@@ -1113,6 +1142,14 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
         p.add_argument("--out", default="runs", help="report directory (default: runs)")
 
+    def cost_cap_option(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--max-cost-usd",
+            type=float,
+            metavar="USD",
+            help="stop starting runs once this much is spent; the report covers the cases or prompts that finished",
+        )
+
     def memory_option(p: argparse.ArgumentParser) -> None:
         # Only on commands that run the agent; the judge and the proposer never see it.
         p.add_argument(
@@ -1160,6 +1197,7 @@ def build_parser() -> argparse.ArgumentParser:
             help="install another skill next to this one, in both arms (repeatable)",
         )
         tool_options(p)
+        cost_cap_option(p)
 
     p = sub.add_parser("triggers", help="measure when the skill fires")
     run_options(p)
@@ -1208,6 +1246,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
     claude_options(p)
     tool_options(p)
+    cost_cap_option(p)
     p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
     p.set_defaults(func=cmd_obey)
 
@@ -1233,6 +1272,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
     claude_options(p)
     tool_options(p)
+    cost_cap_option(p)
     p.set_defaults(func=cmd_route)
 
     p = sub.add_parser("regrade", help="grade the answers of a compare or obey report again, without running the agent")
@@ -1319,12 +1359,20 @@ def main(argv: list[str] | None = None) -> int:
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE
+    cap = getattr(args, "max_cost_usd", None)
+    if cap is not None and cap <= 0:
+        print("error: --max-cost-usd must be above 0", file=sys.stderr)
+        return EXIT_USAGE
     command: Callable[[argparse.Namespace], int] = args.func
     try:
         return command(args)
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
+    except CostCapError as exc:
+        # Runs were paid for and none of them is a result: there is no report to write.
+        print(f"error: {exc}; raise --max-cost-usd", file=sys.stderr)
+        return EXIT_INFRASTRUCTURE
 
 
 if __name__ == "__main__":

@@ -236,6 +236,7 @@ The report stores the input of every tool call and the files the checks read, so
 | 2 | usage error, such as a baseline identical to the skill |
 | 3 | `no clear difference`: inconclusive, never a pass |
 | 4 | `hurts` |
+| 3 | also a run that `--max-cost-usd` stopped before every case ran, whatever the verdict over the cases it has |
 | 5 | every run of an arm errored, for example `claude` could not start: no result at all |
 
 A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `agent-config-evals compare ... || [ $? -eq 3 ]`.
@@ -611,7 +612,7 @@ Every run uses your Claude Code login and spends your usage or credit. Bash, Wri
 
 Allowing Bash, Write, Edit or NotebookEdit also confines the run. Bash goes into the Claude Code sandbox: on 2026-12-05 with Claude Code 2.1.325 on Linux, a `touch` in the home directory failed with `Read-only file system` and a `curl` to `example.com` was denied, while a write inside the run's directory worked. The file tools refuse to write outside that directory. The run also sets `sandbox.failIfUnavailable` and turns `sandbox.allowUnsandboxedCommands` off, which the Claude Code documentation describes as refusing to start without a sandbox and refusing to retry a command outside it; we have not tested a machine without one. `--no-sandbox` turns all of this off for a skill whose commands need the network; reads outside the directory are not blocked either way. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
-`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
+`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `--max-cost-usd` caps a whole `triggers`, `compare`, `obey` or `route`: once that much is spent no new run starts, and the report covers the cases or prompts that had every run. The runs go case by case for that, so a stopped comparison never has one arm without the other. `stopped_at_cost_cap` in the report names what was left out and what was paid for runs that are not in the results, the command prints the same and exits 3 where it would exit 0, and a cap too low for one whole case ends in exit 5 with no report. The runs in flight when the cap is reached finish, so with `-j N` the total can pass it by up to N runs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
 
 ## Tests
 
