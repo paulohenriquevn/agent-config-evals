@@ -41,7 +41,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,091 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,148 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -644,9 +644,14 @@ No survivor changes a computed number, a branch, an exit code, a report key or w
 
 `.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 204 mutants survive.
 
+## Other tools
+
+[docs/comparison.md](docs/comparison.md) sets this tool next to `claude plugin eval`, skill-creator, promptfoo, Tessl, Inspect AI, LangSmith, Braintrust and the smaller open source projects we found, capability by capability, with the page each cell comes from. It was read on 2026-12-07 from documentation alone: we ran none of the other tools. It also lists where they do more, such as other agents, container isolation and token cost per item.
+
 ## Limits
 
 - Only Claude Code. Other agents are out of scope.
+- No public benchmark was run with this tool. The check against SWE-Skills-Bench uses the results its authors published, and the 22 skills above are private.
 - The description budget is a reported figure, not one this project measured.
 - Trigger rates depend on the model and on the other skills Claude Code ships with, which stay visible even with `--setting-sources project`. Record the model and the CLI version with your results.
 - The rubric judge is one Claude call per check. `calibrate` measures it against your grades; the bundled labels are six examples, not a calibration.
