@@ -49,3 +49,5 @@ source_paths = ["src/agent_config_evals/"]
 pytest_add_cli_args_test_selection = ["tests/"]
 also_copy = ["examples/"]
 pytest_add_cli_args = ["-m", "not live", "-x", "-q", "-p", "no:cacheprovider"]
+# Help text: a reworded line breaks no behaviour, and its mutants hid the ones that matter (#68).
+do_not_mutate = ["src/agent_config_evals/cli_help.py"]
