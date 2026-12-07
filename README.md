@@ -278,6 +278,8 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `--config` takes a project root (`CLAUDE.md`, `AGENTS.md` and `.claude/`) or a directory shaped like `~/.claude` (`CLAUDE.md`, `rules/`, `agents/`, `skills/`). Only memory files, rules, subagents and skills are copied into the run. Settings, hooks, credentials and transcripts stay where they are, so you can point it at your real `~/.claude`. An artifact can be a directory: `.claude/skills/pr-audit` is one skill, and `.claude/rules` is every rule at once.
 
+A project root is also searched for `<subdir>/.claude/skills/`, the nested skills Claude Code loads the first time the agent reads or edits a file under `<subdir>`. They keep their path as artifacts, such as `apps/web/.claude/skills/deploy`, and reports show them as `apps/web:deploy`. Hidden directories and `node_modules` are not searched. The Claude Code documentation says nested skills do not load while its sandbox is on (read on 2026-12-07, not reproduced here), and `obey` turns the sandbox on when a tool that runs commands is allowed, so it warns about a case on a nested skill and points at `--no-sandbox`.
+
 `agent-config-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
 `obey` writes its own report format, which `diff` and `regrade` read. It runs `--split test` cases but does not count how often you have looked at them.
@@ -364,7 +366,7 @@ Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses 
 uv run agent-config-evals lint --config examples/zebra-routing/config --repo examples/zebra-routing/suite/files --budget 2000
 ```
 
-`lint --config` makes no model calls and takes a project root or a directory shaped like `~/.claude`. It prints how many characters enter the context of every session: memory files and rules without `paths` whole, and the description of each skill and subagent.
+`lint --config` makes no model calls and takes a project root or a directory shaped like `~/.claude`. It prints how many characters enter the context of every session: memory files and rules without `paths` whole, and the description of each skill and subagent. A nested skill is linted like the others and is not counted, because it is not there when a session starts; one line per subdirectory lists them.
 
 ```
 always loaded: 126 / 2000 chars (memory 38, rules 0, descriptions 88); 0 error(s), 0 warning(s)
@@ -378,7 +380,7 @@ It also reports files that sit in the configuration without taking effect:
 - A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
 - With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
-- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory gets a warning: Claude Code accepts both names, and a report can show the skill under either. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
+- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory gets a warning: Claude Code accepts both names, and a report can show the skill under either. Only `.claude/skills/<name>/SKILL.md` is read as a skill, at the root or under a subdirectory, and a `SKILL.md` one level deeper is not.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
 
@@ -545,7 +547,7 @@ A prompt whose runs all errored, or an arm with no graded run, is an error. A `c
 
 ### A score per item
 
-The scorecard has one line per memory file, rule, subagent and skill. Each report says something about some of them, on a scale from 0 to 100:
+The scorecard has one line per memory file, rule, subagent and skill. A skill is shown under its directory: with `--config`, a `compare` or `triggers` report written under the `name` of its frontmatter joins that line, as long as one root skill declares the name and no other skill has it as its directory. Each report says something about some of them, on a scale from 0 to 100:
 
 | Dimension | What it is | Comes from |
 |---|---|---|

@@ -17,12 +17,13 @@ and one action that `advise` derives from the facts above: remove, improve, rete
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from .agent_config import AgentConfig
+from .agent_config import AgentConfig, skill_of
 from .config_lint import always_loaded
 from .lint import LintIssue
 from .stats import ALPHA
@@ -68,8 +69,9 @@ def item_key(artifact: str, agents: dict[str, str]) -> tuple[str, str]:
     if artifact in MEMORY_FILES:
         return "memory", artifact
     parts = path.parts
-    if parts[:2] == (".claude", "skills") and len(parts) > 2:
-        return "skill", parts[2]
+    placed = skill_of(artifact)
+    if placed is not None:
+        return "skill", f"{placed[0]}:{placed[1]}" if placed[0] else placed[1]
     if parts[:2] == (".claude", "agents") and path.suffix == ".md":
         return "agent", agents.get(artifact, path.stem)
     if parts[:2] == (".claude", "rules") and path.suffix == ".md":
@@ -176,14 +178,24 @@ def build_scorecard(
     findings: dict[tuple[str, str], list[LintIssue]] = {}
     facts: dict[tuple[str, str], dict[str, Any]] = {}
     loaded: dict[tuple[str, str], int] = {}
+    renamed: dict[str, str] = {}
     if config is not None:
         for file, _, chars in always_loaded(config):
             loaded[item_key(file, agents)] = chars
-        artifacts = set(config.artifacts())
-        for artifact in sorted(artifacts):
+        skills = config.skills()
+        labels = {skill.label for skill in skills}
+        # A report of `compare` or `triggers` names a skill by its frontmatter, and the configuration by its
+        # directory. They are one item, under the directory, unless the name is the directory of another skill.
+        named = Counter(skill.name for skill in skills if not skill.scope)
+        renamed = {
+            skill.name: skill.label
+            for skill in skills
+            if not skill.scope and skill.name not in labels and named[skill.name] == 1
+        }
+        for artifact in sorted(config.artifacts()):
             key = item_key(artifact, agents)
             # A directory under skills/ without its own SKILL.md, such as a trash folder, is not a skill.
-            if key[0] == "skill" and f".claude/skills/{key[1]}/SKILL.md" not in artifacts:
+            if key[0] == "skill" and key[1] not in labels:
                 continue
             dimensions.setdefault(key, {})
             findings.setdefault(key, [])
@@ -192,8 +204,9 @@ def build_scorecard(
                 findings.setdefault(item_key(file, agents), []).append(issue)
     for suite in suites:
         for key, measured, said in _measurements(suite, agents):
-            dimensions.setdefault(key, {}).update(measured)
-            facts.setdefault(key, {}).update(said)
+            item = ("skill", renamed.get(key[1], key[1])) if key[0] == "skill" else key
+            dimensions.setdefault(item, {}).update(measured)
+            facts.setdefault(item, {}).update(said)
     items = []
     for key in sorted(dimensions, key=lambda k: (KINDS.index(k[0]), k[1])):
         found = dict(dimensions[key])

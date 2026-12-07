@@ -18,9 +18,9 @@ from typing import Any
 import yaml
 
 from . import __version__
-from .agent_config import load_agent_config
+from .agent_config import load_agent_config, skill_of
 from .checks import ClaudeJudge, ClaudePairJudge
-from .config_lint import config_summary, lint_config
+from .config_lint import config_summary, lint_config, nested_skill_lines
 from .draft import DEFAULT_CASES, DraftError, draft_lines, run_draft
 from .draft import failed as draft_failed
 from .evals import (
@@ -297,6 +297,8 @@ def _lint_config(args: argparse.Namespace) -> int:
         print(issue)
     errors = sum(i.severity == "error" for i in issues)
     warnings = len(issues) - errors
+    for line in nested_skill_lines(config):
+        print(line)
     print(f"{config_summary(config, args.budget)}; {errors} error(s), {warnings} warning(s)")
     return EXIT_INVALID if errors or (args.strict and warnings) else EXIT_OK
 
@@ -541,6 +543,20 @@ def print_obey(report: ObeyReport) -> None:
     print(f"verdict: {report.verdict}  cost ${report.cost_usd:.4f}")
 
 
+def nested_under_sandbox(cases: Sequence[OutcomeCase], sandboxed: bool) -> list[str]:
+    """The nested skills a sandboxed run would measure without ever loading them, as the documentation has it."""
+    nested = sorted(
+        {case.artifact for case in cases if case.artifact and (skill_of(case.artifact) or ("", ""))[0]}
+        if sandboxed
+        else ()
+    )
+    return [
+        f"{artifact} is a nested skill, and the Claude Code documentation says nested skills do not load while "
+        "its sandbox is on, which the tools allowed here turn on; pass --no-sandbox to measure it"
+        for artifact in nested
+    ]
+
+
 def cmd_obey(args: argparse.Namespace) -> int:
     config = load_agent_config(Path(args.config))
     suite = Path(args.suite)
@@ -555,6 +571,8 @@ def cmd_obey(args: argparse.Namespace) -> int:
         print(f"error: no cases in split {args.split!r}", file=sys.stderr)
         return EXIT_USAGE
     run_config = _config(args)
+    for line in nested_under_sandbox(cases, sandboxed=run_config.sandbox_settings() is not None):
+        print(f"warning: {line}", file=sys.stderr)
     judge_runner = _judge_runner(args)
     report = run_obey(
         config,

@@ -8,7 +8,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `--config` on a project root reads the skills under `<subdir>/.claude/skills/`. `lint --config` checks them and lists them per subdirectory, `report --config` shows each as `<subdir>:<name>`, and an `obey` case can name one as its artifact. `obey` warns when a sandboxed run would measure a nested skill, which the Claude Code documentation says is not loaded there. (#99)
 - `regrade` reads the reports of `obey`: the stored answers are graded by the suite as it is now, with no agent run, and the adjustment over the artifacts is worked out again. (#98)
+
+### Fixed
+
+- With `--config`, the scorecard shows a skill whose frontmatter `name` differs from its directory as one item. It was two: one with the reports of `compare` and `triggers`, one with the lint findings. (#100)
 
 ## [0.11.0] - 2026-12-07
 
