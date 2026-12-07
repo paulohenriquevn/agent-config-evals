@@ -473,3 +473,56 @@ def test_a_regressed_item_over_the_line_is_not_shown_as_under_it(
     text = page.read_text()
     assert code == 1 and '<span class="flag">regressed</span>' in text
     assert "under the line 0</button>" in text and 'data-state="below"' not in text and ">under 5<" not in text
+
+
+def test_latest_keeps_only_the_newest_report_of_the_baseline_too(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = targeted_at(tmp_path, "now", 1.0)
+    targeted_at(tmp_path / "before", "20261201-route", 1.0)
+    # The newest report of the baseline measured another subagent, so the helper has nothing to compare with.
+    newest = route_file(tmp_path / "before", "20261202-route", prompt("ask the helper", True, 4))
+    data = json.loads(newest.read_text())
+    data["targets"] = [{"kind": "agent", "target": "other", "precision": 1.0, "recall": 1.0}]
+    newest.write_text(json.dumps(data))
+
+    every = main(["report", str(now), "--baseline", str(tmp_path / "before")])
+    first = capsys.readouterr().out
+    latest = main(["report", str(now), "--baseline", str(tmp_path / "before"), "--latest"])
+    second = capsys.readouterr().out
+
+    assert (every, latest) == (0, 0)
+    assert (first.splitlines()[-1], second.splitlines()[-1]) == ("baseline: 1 the same", "baseline: 1 new")
+
+
+def test_the_baseline_is_read_with_the_configuration_and_its_lint_of_today(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before, now = targeted_at(tmp_path, "before", 1.0), targeted_at(tmp_path, "now", 1.0)
+    config = config_dir(tmp_path / "cfg")
+    (config / "AGENTS.md").write_text("Also read this.\n")
+
+    code = main(["report", str(now), "--config", str(config), "--baseline", str(before)])
+
+    out = capsys.readouterr().out
+    # The items no run measured were there before, and the lint finding of AGENTS.md is not a change.
+    assert code == 0 and out.splitlines()[-1] == "baseline: 4 the same"
+
+
+def test_a_regression_fails_the_report_even_when_no_check_failed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check of a comparison without its second arm is skipped, so only the baseline is left to fail it."""
+    arm = {"operational_pass_rate": 1.0, "admitted": 3, "decided": 3}
+    stored = {"meta": {"command": "compare"}, "skill": "demo", "with_skill": arm}
+    before, now = tmp_path / "before" / "compare.json", tmp_path / "now" / "compare.json"
+    for path, rest in ((before, {"without_skill": arm, "verdict": "helps"}), (now, {"verdict": "hurts"})):
+        path.parent.mkdir()
+        path.write_text(json.dumps({**stored, **rest}))
+
+    alone = main(["report", str(now)])
+    capsys.readouterr()
+    against = main(["report", str(now), "--baseline", str(before)])
+
+    assert (alone, against) == (0, 1)
+    assert capsys.readouterr().out.splitlines()[-1] == "  REGRESSED  skill  demo  score 100 -> 100  keep -> remove"

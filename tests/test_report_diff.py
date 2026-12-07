@@ -145,6 +145,22 @@ def test_obey_diff_lines() -> None:
     ]
 
 
+def test_obey_diff_goes_on_after_a_new_artifact_and_shows_a_difference_that_was_not_measured() -> None:
+    was, now = obeyed("CLAUDE.md", 1.0, 0.25, "helps", {}), obeyed("CLAUDE.md", 1.0, 0.25, "helps", {})
+    was["difference"] = None
+    old = {"meta": {"command": "obey"}, "artifacts": [was]}
+    new = {"meta": {"command": "obey"}, "artifacts": [obeyed(".claude/rules/new.md", 0.0, 0.5, "hurts", {}), now]}
+
+    assert diff_reports(old, new)[2:] == [
+        "CLAUDE.md",
+        "  obeyed         100% -> 100%",
+        "  without it     25% -> 25%",
+        "  difference     n/a -> +75%",
+        "  verdict        helps -> helps",
+        "new artifact   .claude/rules/new.md  obeyed 0%, verdict hurts",
+    ]
+
+
 def test_obey_diff_of_reports_with_nothing_in_them() -> None:
     report = {"meta": {"command": "obey"}}
 
@@ -325,6 +341,28 @@ def test_route_diff_says_what_is_gone_and_what_changed_sides() -> None:
         # The same words aimed at a rule are another prompt.
         "  new prompt  dropped prompt",
         "not in the new report  agent retired",
+    ]
+
+
+def test_route_diff_tells_a_prompt_that_changed_sides_from_one_whose_rate_moved() -> None:
+    def expecting(prompt: str, expected: bool, rate: float) -> dict:
+        return routed("agent", "helper", prompt, rate) | {"expected": expected}
+
+    target = {"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}
+    old = {
+        "meta": {"command": "route"},
+        "targets": [target],
+        "prompts": [expecting("review this", True, 0.5), expecting("write the notes", False, 0.25)],
+    }
+    new = {
+        "meta": {"command": "route"},
+        "targets": [target],
+        "prompts": [expecting("review this", True, 1.0), expecting("write the notes", True, 0.25)],
+    }
+
+    assert diff_reports(old, new)[4:] == [
+        "  rate 50% -> 100%  review this",
+        "  now should reach it  rate 25% -> 25%  write the notes",
     ]
 
 

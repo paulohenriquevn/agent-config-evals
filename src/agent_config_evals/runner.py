@@ -242,8 +242,8 @@ class ClaudeRunner:
         with (
             tempfile.TemporaryDirectory(prefix="agent-config-evals-") as tmp,  # pragma: no mutate (name only)
             tempfile.TemporaryDirectory(
-                prefix="agent-config-evals-hooks-"
-            ) as hooks_tmp,  # pragma: no mutate (name only)
+                prefix="agent-config-evals-hooks-",  # pragma: no mutate (name only)
+            ) as hooks_tmp,
         ):
             workdir = Path(tmp).resolve()
             prepare(workdir)

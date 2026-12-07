@@ -92,7 +92,7 @@ def run_units(
     """
     spent = 0.0
     lock = threading.Lock()
-    skipped = object()
+    skipped = object()  # pragma: no mutate (a sentinel; no job of a case or prompt returns None)
 
     def guarded(job: Callable[[], T]) -> Any:
         nonlocal spent
@@ -106,7 +106,8 @@ def run_units(
 
     flat = run_jobs([partial(guarded, job) for _, jobs in units for job in jobs], workers)
     done: list[list[T] | None] = []
-    cut = Cut(max_cost_usd or 0.0, [])
+    cap = max_cost_usd or 0.0  # pragma: no mutate (a cut is only returned with a cap above zero)
+    cut = Cut(cap, [])
     start = 0
     for name, jobs in units:
         ran = [result for result in flat[start : start + len(jobs)] if result is not skipped]
@@ -225,7 +226,11 @@ def run_triggers(
     units = [(case.prompt, [lambda case=case: runner(case.prompt, skill) for _ in range(n)]) for case in cases]
     ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd)
     results = []
-    for case, records_of_case in zip(cases, ran, strict=True):
+    for case, records_of_case in zip(
+        cases,
+        ran,
+        strict=True,  # pragma: no mutate (`run_units` gives one entry per unit)
+    ):
         if records_of_case is None:
             continue
         result = TriggerResult(prompt=case.prompt, should_trigger=case.should_trigger, owner=case.owner)
@@ -466,7 +471,12 @@ class CompareReport:
         if needed is None:
             return None
         # The sign-flip test cannot go under 5% with fewer cases than this, whatever they show.
-        return max(needed, len(cases) + 1, min_exact_cases(self.family) if self.exact_test else 0)
+        exact_floor = (
+            min_exact_cases(self.family)
+            if self.exact_test
+            else 0  # pragma: no mutate (one more case than it has is already above any floor under 2)
+        )
+        return max(needed, len(cases) + 1, exact_floor)
 
     @property
     def records(self) -> list[RunRecord]:
@@ -537,7 +547,11 @@ def _pairwise(
     result = PairwiseResult(case=case.name, criterion=criterion)
     pairs = [
         (a.run.final_text, b.run.final_text)
-        for a, b in zip(with_runs, without_runs, strict=True)
+        for a, b in zip(
+            with_runs,
+            without_runs,
+            strict=True,  # pragma: no mutate (a run and a regrade both give the arms the same runs per case)
+        )
         if not a.run.is_error and not b.run.is_error
     ]
     # Each pair is judged twice with the positions swapped; a verdict counts only if it survives the swap.
@@ -553,7 +567,11 @@ def _pairwise(
             return None
 
     verdicts = run_jobs([partial(safe, job) for job in jobs], workers)
-    for first, second in zip(verdicts[0::2], verdicts[1::2], strict=True):
+    for first, second in zip(
+        verdicts[0::2],
+        verdicts[1::2],
+        strict=True,  # pragma: no mutate (the jobs were added two at a time)
+    ):
         if first is None or second is None:
             result.errors += 1
             result.cost_usd += sum(v[2] for v in (first, second) if v is not None)
@@ -608,7 +626,15 @@ def run_compare(
         for case in cases
     ]
     ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
-    finished = [(case, outcomes) for case, outcomes in zip(cases, ran, strict=True) if outcomes is not None]
+    finished = [
+        (case, outcomes)
+        for case, outcomes in zip(
+            cases,
+            ran,
+            strict=True,  # pragma: no mutate (`run_units` gives one entry per unit)
+        )
+        if outcomes is not None
+    ]
     results = {
         name: ArmResults(name, [r for _, outcomes in finished for r in outcomes[i * n : (i + 1) * n]])
         for i, (name, _) in enumerate(arms)
@@ -739,7 +765,11 @@ def run_route(
     ]
     ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd)
     results = []
-    for case, records_of_case in zip(cases, ran, strict=True):
+    for case, records_of_case in zip(
+        cases,
+        ran,
+        strict=True,  # pragma: no mutate (`run_units` gives one entry per unit)
+    ):
         if records_of_case is None:
             continue
         result = RouteResult(case)
@@ -864,7 +894,15 @@ def run_obey(
         for case in cases
     ]
     ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
-    finished = {case.name: outcomes for case, outcomes in zip(cases, ran, strict=True) if outcomes is not None}
+    finished = {
+        case.name: outcomes
+        for case, outcomes in zip(
+            cases,
+            ran,
+            strict=True,  # pragma: no mutate (`run_units` gives one entry per unit)
+        )
+        if outcomes is not None
+    }
     report = ObeyReport(str(config.root), [], seed, n, cut=cut)
     for artifact in dict.fromkeys(case.artifact for case in cases if case.artifact is not None):
         tested = [case for case in cases if case.artifact == artifact and case.name in finished]
@@ -887,8 +925,16 @@ def run_obey(
 def _judge_together(report: ObeyReport) -> None:
     """Several artifacts are judged in one run, so each verdict has to survive the others being there."""
     if len(report.artifacts) > 1:
-        adjusted = holm([compared.p_value() or 1.0 for compared in report.artifacts])
-        for compared, p_value in zip(report.artifacts, adjusted, strict=True):
+        p_values = [
+            compared.p_value() or 1.0  # pragma: no mutate (Holm stops at 1, so a larger stand-in adjusts the same)
+            for compared in report.artifacts
+        ]
+        adjusted = holm(p_values)
+        for compared, p_value in zip(
+            report.artifacts,
+            adjusted,
+            strict=True,  # pragma: no mutate (Holm returns one value per value given)
+        ):
             compared.p_value_holm = p_value
             compared.family = len(report.artifacts)
 
@@ -1046,6 +1092,8 @@ def run_regrade_obey(
         name = stored["artifact"]
         if not stored.get("with_artifact") or not stored.get("without_artifact"):
             raise RegradeError(f"{name}: the report lacks one of its two arms")
+        if not stored["with_artifact"].get("runs") or not stored["without_artifact"].get("runs"):
+            raise RegradeError(f"{name}: the report has an arm with no runs")
         moved = [
             f"{case} (now about {current[case].artifact})"
             for case in stored.get("fingerprints") or {}
@@ -1105,11 +1153,18 @@ class CalibrationReport:
 
     def confusion(self) -> dict[str, int]:
         human, judge = self._decided()
+        pairs = list(
+            zip(
+                human,
+                judge,
+                strict=True,  # pragma: no mutate (`_decided` splits one list of pairs)
+            )
+        )
         return {
-            "both_pass": sum(h and j for h, j in zip(human, judge, strict=True)),
-            "both_fail": sum(not h and not j for h, j in zip(human, judge, strict=True)),
-            "judge_pass_human_fail": sum(j and not h for h, j in zip(human, judge, strict=True)),
-            "judge_fail_human_pass": sum(h and not j for h, j in zip(human, judge, strict=True)),
+            "both_pass": sum(h and j for h, j in pairs),
+            "both_fail": sum(not h and not j for h, j in pairs),
+            "judge_pass_human_fail": sum(j and not h for h, j in pairs),
+            "judge_fail_human_pass": sum(h and not j for h, j in pairs),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -1142,6 +1197,11 @@ def run_calibration(
             return None, f"judge error: {exc}", 0.0
 
     graded = run_jobs([partial(grade, item) for item in items], workers)
-    report = CalibrationReport(items=[(item, g[0], g[1]) for item, g in zip(items, graded, strict=True)])
+    judged = zip(
+        items,
+        graded,
+        strict=True,  # pragma: no mutate (one grade per item)
+    )
+    report = CalibrationReport(items=[(item, g[0], g[1]) for item, g in judged])
     report.cost_usd = sum(g[2] for g in graded)
     return report

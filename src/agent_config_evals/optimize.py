@@ -127,7 +127,11 @@ class OptimizeResult:
             return None
         return [
             (correct_runs(w), correct_runs(o))
-            for w, o in zip(self.test_winner.results, self.test_original.results, strict=True)
+            for w, o in zip(
+                self.test_winner.results,
+                self.test_original.results,
+                strict=True,  # pragma: no mutate (both reports are of the same test prompts)
+            )
         ]
 
     def interval(self) -> tuple[float, float, float] | None:

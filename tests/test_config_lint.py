@@ -503,12 +503,18 @@ def test_config_lint_reports_overlapping_skill_descriptions(tmp_path: Path) -> N
 
 
 def test_the_overlap_threshold_of_skills_is_inclusive(tmp_path: Path) -> None:
+    from agent_config_evals.lint import similarity
+
+    first, second = "Reviews pull requests for security bugs.", "Reviews pull requests for security flaws."
     files = {
-        ".claude/skills/one/SKILL.md": SKILL.format(name="one", description="Reviews pull requests."),
-        ".claude/skills/two/SKILL.md": SKILL.format(name="two", description="Reviews pull requests."),
+        ".claude/skills/one/SKILL.md": SKILL.format(name="one", description=first),
+        ".claude/skills/two/SKILL.md": SKILL.format(name="two", description=second),
     }
 
-    assert [i.code for i in skill_issues(tmp_path, files, overlap=1.0)] == ["skill-overlap"]
+    # The threshold is the similarity itself: the same text twice scores a hair over 1.0 and proves nothing here.
+    found = skill_issues(tmp_path, files, overlap=similarity(first, second))
+
+    assert [i.code for i in found] == ["skill-overlap"]
 
 
 def test_a_file_under_a_skill_or_a_skill_file_deeper_down_is_not_a_skill(tmp_path: Path) -> None:

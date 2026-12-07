@@ -348,7 +348,8 @@ def _unique(suites: Sequence[Suite], key: str) -> list[str]:
         value = suite.meta.get(key)
         for entry in value if isinstance(value, list) else [value]:
             if entry is not None:
-                seen[str(entry)] = None
+                shown = str(entry)
+                seen[shown] = None  # pragma: no mutate (only the keys are read: a set that keeps the order)
     return list(seen)
 
 
@@ -414,7 +415,7 @@ def _facts(suites: Sequence[Suite], counts: Counter[str], items: Sequence[Item],
             rows.append(("context", f'<b>{sum(costs)}</b> <span class="dimmed">chars loaded in every session</span>'))
     rows.append(("reports", _reports_row(suites)))
     stamps = sorted(_unique(suites, "created_at"))
-    when = ""
+    when = ""  # pragma: no mutate (a row without a value is left out, whatever the empty value is)
     if stamps:
         first, last = _when(stamps[0]), _when(stamps[-1])
         when = first if first == last else f"{first} to {last}"
@@ -515,7 +516,12 @@ def _items_block(
         + '<th scope="col">why</th>'
     )
     rows = "\n".join(
-        _item_row(index, item, min_score, against.get((item.kind, item.name)) if changes else None)
+        _item_row(
+            index,
+            item,
+            min_score,
+            against.get((item.kind, item.name)) if changes else None,  # pragma: no mutate (empty without changes)
+        )
         for index, item in enumerate(items)
     )
     notices = "".join(f'<p class="notice">warning: {escape(text)}</p>\n' for text in warnings)

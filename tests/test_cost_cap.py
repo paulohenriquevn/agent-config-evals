@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +200,60 @@ def test_triggers_and_route_report_the_prompts_that_had_every_run(skill: Skill, 
     assert routed.cost_usd == pytest.approx(0.04)
 
 
+@pytest.fixture
+def first_unit_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cap leaves out the first case or prompt and the later ones finish.
+
+    With several workers the runs in flight finish, so a later unit can be whole when an earlier one is not.
+    """
+
+    def stopped(units: Any, workers: int, max_cost_usd: float | None, cost: Any) -> Any:
+        done, _ = run_units(units, workers, None, cost)
+        return [None, *done[1:]], Cut(max_cost_usd or 0.0, [units[0][0]])
+
+    monkeypatch.setattr("agent_config_evals.evals.run_units", stopped)
+
+
+@pytest.mark.usefixtures("first_unit_stopped")
+def test_prompts_that_finished_after_one_the_cap_stopped_stay_in_the_report(skill: Skill, tmp_path: Path) -> None:
+    from agent_config_evals.agent_config import load_agent_config
+
+    prompts = ["first", "second", "third"]
+    fired = RunRecord(skills_invoked=["demo"], skill_fired=True, cost_usd=0.01)
+
+    triggered = run_triggers(
+        skill, [TriggerCase(prompt, True) for prompt in prompts], lambda prompt, installed: fired, 1, max_cost_usd=1.0
+    )
+
+    assert [r.prompt for r in triggered.results] == ["second", "third"]
+
+    class Router:
+        def run_config(self, *args: Any) -> RunRecord:
+            return RunRecord(cost_usd=0.01)
+
+    config = load_agent_config(write(tmp_path / "cfg", {"CLAUDE.md": RULE}))
+    routed = run_route(
+        config, [RouteCase(prompt, "loads", "CLAUDE.md", True) for prompt in prompts], Router(), 1, max_cost_usd=1.0
+    )
+
+    assert [r.case.prompt for r in routed.results] == ["second", "third"]
+
+
+@pytest.mark.usefixtures("first_unit_stopped")
+def test_an_artifact_that_finished_after_one_the_cap_left_without_a_case_stays_in_the_report(tmp_path: Path) -> None:
+    from agent_config_evals.agent_config import load_agent_config
+
+    rules = [f".claude/rules/{name}.md" for name in ("a", "b")]
+    config = load_agent_config(write(tmp_path / "cfg", {"CLAUDE.md": RULE, **dict.fromkeys(rules, "Use tabs.\n")}))
+
+    report = run_obey(
+        config, [branch_case(rule, rule) for rule in rules], PaidConfigRunner(), None, n=1, max_cost_usd=1.0
+    )
+
+    assert [artifact.skill for artifact in report.artifacts] == [rules[1]]
+    assert report.cut is not None and report.cut.not_run == [rules[0]]
+
+
 # --- the command line -------------------------------------------------------------------------------
 
 
@@ -220,6 +275,13 @@ def test_five_names_are_all_of_them() -> None:
     )
 
 
+def test_a_sixth_name_is_counted_and_not_listed() -> None:
+    assert (
+        cut_line(Cut(1.0, list("abcdef")), "case")
+        == "stopped at the cost cap of $1.0: 6 case(s) left out: a, b, c, d, e and 1 more"
+    )
+
+
 def skill_command(work: Path, command: str, *extra: str) -> list[str]:
     return [command, str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(work / "runs"), *extra]
 
@@ -230,7 +292,7 @@ def test_triggers_stopped_by_the_cap_does_not_exit_0(skill_work: Path, capsys: p
 
     _, data = report(skill_work / "runs", "triggers")
     assert code == 3
-    assert capsys.readouterr().err.startswith("stopped at the cost cap of $0.005: ")
+    assert re.match(r"stopped at the cost cap of \$0\.005: \d+ prompt\(s\) left out: ", capsys.readouterr().err)
     assert (len(data["prompts"]), data["meta"]["max_cost_usd"]) == (1, 0.005)
     assert data["stopped_at_cost_cap"]["not_run"]
 

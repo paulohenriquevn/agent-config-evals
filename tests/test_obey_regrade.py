@@ -101,6 +101,11 @@ def test_a_suite_the_answers_were_not_written_for_is_refused(
             ".claude/rules/b.md: the report lacks one of its two arms",
         ),
         (
+            # A truncated file: both arms are there and neither has a run to grade.
+            lambda source: [source["artifacts"][0][arm].pop("runs") for arm in ("with_artifact", "without_artifact")],
+            ".claude/rules/a.md: the report has an arm with no runs",
+        ),
+        (
             lambda source: source["artifacts"][0]["without_artifact"]["runs"].pop(),
             (
                 "the arms have a different number of runs for: .claude/rules/a.md-reversed (3 against 2); "
@@ -127,6 +132,43 @@ def test_a_case_added_to_the_suite_after_the_run_is_left_out(three: tuple[list[O
     again = run_regrade_obey(source, [*cases, branch_case("later", RULES[0])], None).to_dict()
 
     assert again == source
+
+
+def test_a_report_that_names_no_seed_or_run_count_is_regraded_with_zero_for_both(
+    three: tuple[list[OutcomeCase], dict[str, Any]],
+) -> None:
+    cases, source = three
+    del source["seed"], source["n"]
+
+    again = run_regrade_obey(source, cases, None).to_dict()
+
+    assert (again["seed"], again["n"]) == (0, 0)
+
+
+def test_the_judges_given_grade_the_rubrics_and_the_preferences_of_the_suite(
+    three: tuple[list[OutcomeCase], dict[str, Any]],
+) -> None:
+    cases, source = three
+    judged = [
+        replace(case, checks=[Check("rubric", "Says it is done.")], preference="Prefer the short one.")
+        for case in cases
+    ]
+    graded: list[str] = []
+
+    def judge(rubric: str, answer: str, reference: str | None = None) -> tuple[bool, str, float]:
+        graded.append(answer)
+        return answer == "done", "ok", 0.01
+
+    def pair_judge(criterion: str, a: str, b: str, reference: str | None = None) -> tuple[str, str, float]:
+        return "tie", "the same answer", 0.01
+
+    again = run_regrade_obey(source, judged, judge, pair_judge)
+
+    # 3 rules of 8 cases, 3 runs in each arm: 144 answers, and 72 pairs judged in both orders.
+    assert graded == ["done"] * 144
+    assert [artifact.with_skill.operational_pass_rate for artifact in again.artifacts] == [1.0, 1.0, 1.0]
+    assert [[pair.ties for pair in artifact.pairwise] for artifact in again.artifacts] == [[3] * 8] * 3
+    assert again.cost_usd == pytest.approx(144 * 0.01 + 144 * 0.01)
 
 
 # --- the command -----------------------------------------------------------------------------------
@@ -218,3 +260,23 @@ def test_regrade_of_an_obey_report_checks_the_suite_first(work: Path, capsys: py
     out, err = capsys.readouterr()
     assert (code, err) == (1, "1 problem(s)\n")
     assert out.startswith(f"{case}: ")
+
+
+def test_regrade_of_an_obey_report_asks_the_judges_the_suite_has_now(
+    work: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(obey(work, "-n", "3", "--allow-tools", "Bash")) == 0
+    source_path, _ = stored(work)
+    log = work / "log.jsonl"
+    agent_calls = log.read_text().count("\n")
+    capsys.readouterr()
+    case = work / "suite" / "cases" / "branch" / "outcome.yaml"
+    case.write_text(case.read_text() + '  - rubric: "Names the branch."\npreference: "Which answer is clearer?"\n')
+
+    main(regrade(work, source_path))
+
+    prompts = [json.loads(line)["argv"] for line in log.read_text().splitlines()[agent_calls:]]
+    prompts = [argv[argv.index("-p") + 1] for argv in prompts]
+    # One rubric call per stored run of the two arms, and each of the 3 pairs of runs read in both orders.
+    assert [sum(tag in prompt for prompt in prompts) for tag in ("<rubric>", "<criterion>")] == [6, 6]
+    assert "verdict: no clear difference  cost $0.1200\n" in capsys.readouterr().out

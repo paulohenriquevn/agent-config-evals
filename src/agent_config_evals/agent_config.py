@@ -118,7 +118,8 @@ class AgentConfig:
             try:
                 name = read_frontmatter_lenient(source)[0].get("name")
             except SpecError:
-                name = None  # no frontmatter: Claude Code falls back to the directory, and `lint` reports it
+                # No frontmatter: Claude Code falls back to the directory, and `lint` reports it.
+                name = None  # pragma: no mutate (anything that is no name falls back the same way)
             named = name.strip() if isinstance(name, str) and name.strip() else placed[1]
             found.append(ConfigSkill(source, seen_at, placed[0], placed[1], named))
         return found

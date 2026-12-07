@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- `regrade` refuses an `obey` report in which an arm has no runs, with exit 2 and the name of the artifact. A report cut short that way ended in an `AssertionError`. (#103)
 - With `--config`, the scorecard shows a skill whose frontmatter `name` differs from its directory as one item. It was two: one with the reports of `compare` and `triggers`, one with the lint findings. (#100)
 
 ## [0.11.0] - 2026-12-07

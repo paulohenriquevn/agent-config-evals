@@ -89,6 +89,16 @@ def test_with_one_run_several_artifacts_need_the_cases_their_adjustment_asks_for
     ]
 
 
+def test_two_artifacts_are_already_judged_together() -> None:
+    lines = power_lines(cases(a=7, b=7), runs=1, baseline=0.0)
+
+    assert lines[2] == (
+        "with fewer than 3 runs per case the verdict is from an exact test, which needs 7 cases that differ "
+        "between the arms, or more, with the 2 artifacts of this suite judged together; "
+        "the gains above are for that test, each artifact on its own"
+    )
+
+
 @pytest.mark.parametrize(
     ("count", "runs", "gain", "shown", "needed"), [(25, 1, 0.3, "31%", 26), (75, 3, 0.05, "6%", 83)]
 )
@@ -131,12 +141,38 @@ def test_power_never_asks_for_cases_the_artifact_has() -> None:
     assert not any("a gain of 30% needs" in line for line in lines)
 
 
+def test_cases_that_are_just_enough_for_the_gain_asked_for_are_not_asked_for_again() -> None:
+    # The gain shown stops a hair over 15%, and the cases a gain of 15% needs are the 51 the artifact has.
+    assert exact_detectable_difference(51, 1, 0.0) == pytest.approx(0.1504, abs=1e-4)
+    assert exact_cases_for(0.15, 1, 0.0) == 51
+
+    lines = power_lines(cases(a=51), runs=1, baseline=0.0, gain=0.15)
+
+    assert lines[0] == "  a.md  51 case(s) x 1 run(s): shows a gain of 15% or more"
+    assert not any(line.startswith("    a gain of") for line in lines)
+
+
+def test_a_gain_the_cases_show_exactly_asks_for_no_more_cases() -> None:
+    # The cases needed are estimated apart and would say 45 for the gain that 43 cases show.
+    shown = exact_detectable_difference(43, 1, 0.1)
+    assert shown is not None
+    needed = exact_cases_for(shown, 1, 0.1)
+    assert needed is not None and needed > 43
+
+    lines = power_lines(cases(a=43), runs=1, baseline=0.1, gain=shown)
+
+    assert lines[0] == "  a.md  43 case(s) x 1 run(s): shows a gain of 27% or more"
+    assert not any(line.startswith("    a gain of") for line in lines)
+
+
+@pytest.mark.parametrize("gain", ["0.1", repr(1 - 0.9 + 1e-9)])
 def test_a_gain_that_fills_the_room_over_the_baseline_is_accepted(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], gain: str
 ) -> None:
     suite = suite_at(tmp_path / "suite", a="dev")
 
-    code = main(["power", str(suite), "--baseline", "0.9", "--gain", "0.1"])
+    # 1 - 0.9 is a hair under 0.1 in binary, so the room has a tolerance, and its end is still accepted.
+    code = main(["power", str(suite), "--baseline", "0.9", "--gain", gain])
 
     assert (code, capsys.readouterr().err) == (0, "")
 
@@ -206,6 +242,10 @@ def test_the_cases_for_a_gain_are_the_fewest_that_can_show_it(gain: float, runs:
     one_less = detectable_difference(needed - 1, runs, baseline) if needed > 1 else None
     assert enough is not None and enough <= gain
     assert one_less is None or one_less > gain
+
+
+def test_the_cases_for_a_gain_assume_a_baseline_of_a_half() -> None:
+    assert cases_for(0.3, 3) == cases_for(0.3, 3, 0.5) == 20
 
 
 def test_the_cases_for_a_gain_are_one_at_least_and_fewer_with_less_power() -> None:

@@ -8,8 +8,10 @@ import pytest
 import yaml
 
 from agent_config_evals.cli import main, print_optimize
-from agent_config_evals.optimize import ProposerError, run_optimize, with_description
+from agent_config_evals.evals import TriggerReport, TriggerResult
+from agent_config_evals.optimize import Candidate, OptimizeResult, ProposerError, run_optimize, with_description
 from agent_config_evals.spec import Skill, TriggerCase, load_skill, read_frontmatter
+from agent_config_evals.stats import paired_bootstrap, paired_judgement
 from agent_config_evals.stream import RunRecord
 
 CANARY = "canary-7f3a: what is the zebra-99 code?"
@@ -121,6 +123,38 @@ def test_with_three_runs_per_prompt_the_test_set_is_judged_by_the_interval(
 
     assert (result.exact_test, result.to_dict()["test"]["difference"]["test"]) == (False, "bootstrap interval")
     assert "exact sign-flip" not in capsys.readouterr().out
+
+
+def _tested(winner_fired: list[int], original_fired: list[int], runs: int, seed: int = 0) -> OptimizeResult:
+    """A finished search whose test prompts all should trigger, with how many runs of each fired."""
+
+    def report(fired: list[int]) -> TriggerReport:
+        return TriggerReport(
+            "demo", [TriggerResult(f"prompt {i}", True, fired=f, runs=runs) for i, f in enumerate(fired)]
+        )
+
+    winner = Candidate(1, 0, GOOD)
+    return OptimizeResult([winner], winner, "", 0.0, report(original_fired), report(winner_fired), seed=seed, n=runs)
+
+
+def test_the_test_set_is_judged_with_the_seed_of_the_search() -> None:
+    winner, original = [3, 2, 1, 3, 0, 2, 1, 2], [1, 2, 2, 1, 1, 2, 0, 2]
+
+    def runs(fired: int) -> list[bool]:
+        return [True] * fired + [False] * (3 - fired)
+
+    pairs = [(runs(winner[i]), runs(original[i])) for i in range(8)]
+
+    def with_seed(seed: int) -> tuple[str, float]:
+        return paired_judgement(pairs, *paired_bootstrap(pairs, seed=seed))
+
+    assert _tested(winner, original, runs=3, seed=7).judged() == with_seed(7)
+    assert with_seed(7) != with_seed(0)  # or the seed would not show in the p-value
+
+
+def test_a_winner_right_on_six_prompts_of_one_run_each_gets_a_verdict_from_the_exact_test() -> None:
+    assert _tested([1] * 6, [0] * 6, runs=1).judged() == ("helps", 2 / 64)
+    assert _tested([0] * 6, [1] * 6, runs=1).judged() == ("hurts", 2 / 64)
 
 
 def test_the_proposer_never_sees_the_test_set(weak_skill: Skill) -> None:

@@ -11,7 +11,7 @@ import pytest
 from agent_config_evals import __version__
 from agent_config_evals.report import Suite, read_report
 from agent_config_evals.report_page import _SCRIPT, _STYLE, MAX_DOTS, to_html
-from agent_config_evals.scorecard import Item
+from agent_config_evals.scorecard import Change, Item
 
 FIXTURES = Path(__file__).parent / "fixtures"
 META = {"claude_cli": "2.1.325 (Claude Code)", "models": ["haiku"], "n": 3, "created_at": "2026-12-05T10:00:08+00:00"}
@@ -169,6 +169,18 @@ def test_the_page_opens_with_the_result_as_a_runner_prints_it(
     page = to_html(suites, items, min_score)
 
     assert f'<h1><span class="st {word}">{label}</span><span>{headline}</span></h1>' in page
+
+
+def test_an_item_that_regressed_fails_a_page_whose_checks_all_passed() -> None:
+    passing = route(prompt("review this", True, 3, 3))
+    regressed = [Change("memory", "CLAUDE.md", 93.3, 93.3, "keep", "improve")]
+    steady = [Change("memory", "CLAUDE.md", 93.3, 93.3, "keep", "keep")]
+
+    failing, fine = (to_html([passing], ITEMS[:1], changes=changes) for changes in (regressed, steady))
+
+    headline = "<span>1 item regressed against the baseline.</span></h1>"
+    assert f'<h1><span class="st failed">FAIL</span>{headline}' in failing
+    assert '<h1><span class="st passed">PASS</span><span>Every check passed.</span></h1>' in fine
 
 
 def fact(page: str, label: str) -> str | None:

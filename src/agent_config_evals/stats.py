@@ -177,13 +177,15 @@ def sign_flip_p_value(units: Sequence[int]) -> float:
     moving = [abs(unit) for unit in units if unit]
     if not moving:
         return 1.0
-    total, observed, slot = sum(moving), abs(sum(units)), len(moving) + 1
+    total, observed = sum(moving), abs(sum(units))
+    slot = len(moving) + 1  # pragma: no mutate (a wider slot holds the same counts)
     counts = 1
     for unit in moving:
         counts += counts << (unit * slot)
     mask = (1 << slot) - 1
     # A flip whose positive part is c has the sum 2c - total.
-    as_far = sum((counts >> (c * slot)) & mask for c in range(total + 1) if abs(2 * c - total) >= observed)
+    positive_parts = range(total + 1)  # pragma: no mutate (no flip adds up to more than the total; past it is zero)
+    as_far = sum((counts >> (c * slot)) & mask for c in positive_parts if abs(2 * c - total) >= observed)
     return as_far / (1 << len(moving))
 
 
@@ -212,7 +214,8 @@ def paired_judgement(cases: Paired, observed: float, replicates: Sequence[float]
     p_value = sign_flip_p_value(case_units(cases))
     if p_value > ALPHA or observed == 0:
         return "no clear difference", p_value
-    return ("helps" if observed > 0 else "hurts"), p_value
+    gained = observed > 0  # pragma: no mutate (zero left above, so >= reads the same)
+    return ("helps" if gained else "hurts"), p_value
 
 
 def holm(p_values: Sequence[float]) -> list[float]:
@@ -221,7 +224,7 @@ def holm(p_values: Sequence[float]) -> list[float]:
     It keeps the chance of one false verdict among all the comparisons at the level of a single one.
     """
     order = sorted(range(len(p_values)), key=lambda index: p_values[index])
-    adjusted = [0.0] * len(p_values)
+    adjusted = [0.0] * len(p_values)  # pragma: no mutate (every slot is written below)
     running = 0.0
     for position, index in enumerate(order):
         running = max(running, min(1.0, (len(p_values) - position) * p_values[index]))
@@ -250,17 +253,20 @@ def detectable_difference(cases: int, runs: int, baseline: float = 0.5, power: f
         return gain - reach * math.sqrt(noise)
 
     low, high = 0.0, 1 - baseline
-    if shortfall(high) < 0:
+    short_at_best = shortfall(high) < 0  # pragma: no mutate (only a shortfall of exactly 0.0 would tell <= apart)
+    if short_at_best:
         return None
     for _ in range(40):  # pragma: no mutate (halving 40 times is far past the precision shown)
         middle = (low + high) / 2
-        low, high = (low, middle) if shortfall(middle) >= 0 else (middle, high)
+        reaches = shortfall(middle) >= 0  # pragma: no mutate (an exact zero moves the answer by under 1e-12)
+        low, high = (low, middle) if reaches else (middle, high)
     return high
 
 
 def cases_for(gain: float, runs: int, baseline: float = 0.5, power: float = POWER) -> int:
     """How many cases `detectable_difference` needs before it reaches down to `gain`."""
-    if runs < 1 or not 0 <= baseline < 1 or not 0 < gain <= 1 - baseline or not 0 < power < 1:
+    full = baseline >= 1  # pragma: no mutate (a baseline of 1 or more leaves no room for a gain, refused here too)
+    if runs < 1 or baseline < 0 or full or not 0 < gain <= 1 - baseline or not 0 < power < 1:
         raise ValueError(
             "needs at least one run, a baseline in [0, 1), a gain it leaves room for and a power in (0, 1)"
         )

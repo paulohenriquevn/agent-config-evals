@@ -36,6 +36,8 @@ MEASURED = ("followed", "effect", "reached")
 KINDS = ("memory", "rule", "agent", "skill", "other")
 MEMORY_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md")
 LINT_CLEAN, LINT_WARNING, LINT_ERROR = 100.0, 50.0, 0.0
+# What an exact test without a p-value counts as: not clear. Any value over ALPHA says the same.
+NO_P_VALUE = 1.0
 # In the order a reader should act on them.
 ACTIONS = ("remove", "improve", "retest", "measure", "keep")
 
@@ -125,7 +127,14 @@ def _measurements(
     else:
         for target in data.get("targets") or []:
             about = (target["kind"], target["target"])
-            key = ("agent", target["target"]) if target["kind"] == "agent" else item_key(target["target"], agents)
+            key = (
+                ("agent", target["target"])
+                if target["kind"] == "agent"
+                else item_key(
+                    target["target"],
+                    agents,  # pragma: no mutate (read only for a file under agents/, and none has a load to report)
+                )
+            )
             # `route` writes one check per prompt, in the order of the prompts.
             checks = [suite.checks[i] for i, p in enumerate(data["prompts"]) if (p["kind"], p["target"]) == about]
             yield key, _reached(target.get("precision"), target.get("recall")), {"missed": _missed(checks)}
@@ -144,11 +153,24 @@ def _unclear(outcome: dict[str, Any]) -> str:
     in_cases = f"{cases} case{'' if cases == 1 else 's'}"
     if not difference["value"]:
         return f"the same pass rate with it and without it in {in_cases}"
-    if str(difference.get("test", "")).startswith("exact"):
+    test = difference.get(
+        "test",
+        "",  # pragma: no mutate (None reads as a test that is not the exact one, as the empty text does)
+    )
+    if str(test).startswith("exact"):
         # The verdict of few runs per case is the exact test's, whatever the interval shows.
-        alone = (difference.get("p_value") or 1.0) <= ALPHA
+        alone = (difference.get("p_value") or NO_P_VALUE) <= ALPHA
     else:
-        alone = difference.get("ci95_low", 0) > 0 or difference.get("ci95_high", 0) < 0
+        # Reading the report already required both bounds of a difference, so neither default is ever used.
+        low = difference.get(
+            "ci95_low",
+            0,  # pragma: no mutate (the report always has the key)
+        )
+        high = difference.get(
+            "ci95_high",
+            0,  # pragma: no mutate (the report always has the key)
+        )
+        alone = low > 0 or high < 0
     if alone and difference.get("p_value_holm") is not None:
         return (
             f"a difference of {difference['value']:+.0%} in {in_cases} is clear alone and does not survive "

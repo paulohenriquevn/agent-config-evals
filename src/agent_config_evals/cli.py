@@ -146,7 +146,11 @@ def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name
     run_dir = out_dir / f"{stamp}-{command}"
     run_dir.mkdir(parents=True)
     path = run_dir / f"{report_name or command}.json"
-    text = json.dumps(data, indent=2, ensure_ascii=False)
+    text = json.dumps(
+        data,
+        indent=2,
+        ensure_ascii=False,  # pragma: no mutate (None is just as falsy)
+    )
     path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     return path
 
@@ -644,7 +648,11 @@ def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: 
     lines = []
     exact = runs < EXACT_UNDER
     # `obey` reads the p-values of its artifacts together, and Holm's adjustment raises the fewest cases with them.
-    floor = min_exact_cases(len(counts)) if exact else 0
+    floor = (
+        min_exact_cases(len(counts))
+        if exact
+        else 0  # pragma: no mutate (1 is the same: an artifact has a case, and no gain needs fewer)
+    )
     for artifact, count in counts.items():
         if count < floor:
             smallest = None
@@ -783,7 +791,10 @@ def _regrade_obey(args: argparse.Namespace, source: dict[str, Any]) -> int:
         run
         for artifact in source["artifacts"]
         for arm in ("with_artifact", "without_artifact")
-        for run in artifact[arm].get("runs", [])
+        for run in artifact[arm].get(
+            "runs",
+            [],  # pragma: no mutate (print_obey has already stopped at an arm that has no runs)
+        )
     ]
     data = report.to_dict()
     data["meta"] = {**source_meta, "suite_sha256": dir_hash(suite), **_regrade_receipt(args, source_meta, runs)}
@@ -1022,7 +1033,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     print("\n".join(draft_lines(drafts)))
     if any(draft.drafted for draft in drafts):
-        cases = []
+        cases = []  # pragma: no mutate (only whether it is empty is read)
         if (suite / "cases").is_dir():
             if validate_suite(suite, None):
                 # A case that was there before and does not validate: the draft kept away from it, and so does this.
