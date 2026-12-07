@@ -1,0 +1,192 @@
+[
+ {
+  "batch": 1,
+  "none": {
+   "passed": 4,
+   "total": 15,
+   "cost_usd": 0.1425593,
+   "turns": 17,
+   "agent_seconds": 115,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 5,
+   "total": 15,
+   "cost_usd": 0.17324334999999996,
+   "turns": 27,
+   "agent_seconds": 96,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 2,
+  "none": {
+   "passed": 4,
+   "total": 15,
+   "cost_usd": 0.18180585000000002,
+   "turns": 26,
+   "agent_seconds": 91,
+   "skill_lines_in_transcript": null
+  },
+  "one": {
+   "passed": 14,
+   "total": 15,
+   "cost_usd": 0.19598474999999999,
+   "turns": 26,
+   "agent_seconds": 130,
+   "skill_lines_in_transcript": null
+  }
+ },
+ {
+  "batch": 3,
+  "none": {
+   "passed": 5,
+   "total": 15,
+   "cost_usd": 0.17607185000000003,
+   "turns": 24,
+   "agent_seconds": 202,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 13,
+   "total": 15,
+   "cost_usd": 0.1434977,
+   "turns": 18,
+   "agent_seconds": 128,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 4,
+  "none": {
+   "passed": 13,
+   "total": 14,
+   "cost_usd": 0.23361265,
+   "turns": 28,
+   "agent_seconds": 141,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 14,
+   "total": 14,
+   "cost_usd": 0.15353445000000004,
+   "turns": 14,
+   "agent_seconds": 80,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 5,
+  "none": {
+   "passed": 5,
+   "total": 15,
+   "cost_usd": 0.24025245,
+   "turns": 39,
+   "agent_seconds": 153,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 10,
+   "total": 15,
+   "cost_usd": 0.21770635000000008,
+   "turns": 32,
+   "agent_seconds": 180,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 6,
+  "none": {
+   "passed": 15,
+   "total": 15,
+   "cost_usd": 0.2427339499999999,
+   "turns": 26,
+   "agent_seconds": 236,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 15,
+   "total": 15,
+   "cost_usd": 0.14404905,
+   "turns": 22,
+   "agent_seconds": 96,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 7,
+  "none": {
+   "passed": 11,
+   "total": 14,
+   "cost_usd": 0.0917698,
+   "turns": 13,
+   "agent_seconds": 57,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 11,
+   "total": 14,
+   "cost_usd": 0.24952905000000003,
+   "turns": 37,
+   "agent_seconds": 142,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 8,
+  "none": {
+   "passed": 9,
+   "total": 16,
+   "cost_usd": 0.22204279999999996,
+   "turns": 32,
+   "agent_seconds": 144,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 9,
+   "total": 16,
+   "cost_usd": 0.446484,
+   "turns": 51,
+   "agent_seconds": 288,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 9,
+  "none": {
+   "passed": 11,
+   "total": 15,
+   "cost_usd": 0.15121925,
+   "turns": 20,
+   "agent_seconds": 93,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 12,
+   "total": 15,
+   "cost_usd": 0.10854215,
+   "turns": 14,
+   "agent_seconds": 80,
+   "skill_lines_in_transcript": "1"
+  }
+ },
+ {
+  "batch": 10,
+  "none": {
+   "passed": 5,
+   "total": 14,
+   "cost_usd": 0.20772434999999995,
+   "turns": 23,
+   "agent_seconds": 114,
+   "skill_lines_in_transcript": "0"
+  },
+  "one": {
+   "passed": 5,
+   "total": 14,
+   "cost_usd": 0.22336129999999998,
+   "turns": 33,
+   "agent_seconds": 158,
+   "skill_lines_in_transcript": "1"
+  }
+ }
+]
