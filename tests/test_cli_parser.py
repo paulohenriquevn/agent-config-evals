@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import pytest
 
 from agent_config_evals import __version__
 from agent_config_evals.cli import build_parser
+from agent_config_evals.draft import DEFAULT_CASES
 
 RUN_COMMANDS = {
     "triggers": ["triggers", "s"],
@@ -81,6 +83,10 @@ def test_claude_options_are_converted(command: str) -> None:
         ),
         (["optimize", "s", "--max-cost-usd", "1", "-n", "5", "--proposer-model", "p"], {"n": 5, "proposer_model": "p"}),
         (["lint", "a", "b", "--budget", "100", "--overlap", "0.75", "--strict"], {"budget": 100, "overlap": 0.75}),
+        (
+            ["draft", "s", "--config", "c", "--timeout", "1.5", "--max-budget-usd", "0.25"],
+            {"timeout": 1.5, "max_budget_usd": 0.25},
+        ),
     ],
 )
 def test_typed_options(argv: list[str], expected: dict[str, object]) -> None:
@@ -98,6 +104,7 @@ def test_typed_options(argv: list[str], expected: dict[str, object]) -> None:
         ["compare", "s", "--no-baseline", "--baseline", "old"],
         ["route", "s"],
         ["obey", "s"],
+        ["draft", "s"],
     ],
 )
 def test_rejected_arguments(argv: list[str]) -> None:
@@ -115,3 +122,71 @@ def test_neighbours_repeat_and_directories_are_named_dir() -> None:
     assert "--baseline DIR" in parsers["compare"].format_help()
     for command in ("optimize", "regrade", "calibrate"):
         assert "--allow-tools" not in parsers[command].format_help()
+
+
+def test_draft_defaults() -> None:
+    values = vars(build_parser().parse_args(["draft", "suite", "--config", "cfg"]))
+    values.pop("func")
+
+    assert values == {
+        "command": "draft",
+        "suite": "suite",
+        "config": "cfg",
+        "artifact": [],
+        "cases": DEFAULT_CASES,
+        "model": None,
+        "timeout": 300.0,
+        "max_budget_usd": None,
+        "claude_bin": "claude",
+        "allow_tools": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ("validate", "--config DIR"),
+        ("lint", "--config DIR"),
+        ("lint", "--repo DIR"),
+        ("triggers", "--memory FILE"),
+        ("triggers", "--max-cost-usd USD"),
+        ("obey", "--config DIR"),
+        ("power", "--baseline RATE"),
+        ("power", "--gain RATE"),
+        ("route", "--config DIR"),
+        ("report", "--junit FILE"),
+        ("report", "--html FILE"),
+        ("report", "--min-rate X"),
+        ("report", "--config DIR"),
+        ("report", "--min-score N"),
+        ("report", "--baseline PATH"),
+        ("draft", "--config DIR"),
+        ("draft", "--artifact PATH"),
+    ],
+)
+def test_usage_names_what_each_option_takes(command: str, shown: str) -> None:
+    # Without a name argparse shows the option in capitals, as in `--min-rate MIN_RATE`.
+    assert shown in " ".join(subparsers()[command].format_usage().split())
+
+
+def test_regrade_usage_calls_its_second_argument_checks() -> None:
+    # It takes a skill directory or the suite of an obey report, so the usage names neither.
+    assert " ".join(subparsers()["regrade"].format_usage().split()).endswith(" report checks")
+
+
+def test_validate_documents_the_directory_it_takes() -> None:
+    (directory,) = [action for action in subparsers()["validate"]._actions if action.dest == "skill"]
+
+    assert directory.help
+
+
+def test_a_memory_file_that_cannot_be_read_is_a_usage_error_that_names_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing.md"
+
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["triggers", "s", "--memory", str(missing)])
+
+    assert exc.value.code == 2
+    assert f"argument --memory: cannot read {missing}: No such file or directory" in capsys.readouterr().err

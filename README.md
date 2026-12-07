@@ -41,7 +41,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,091 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,210 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 99.4% of 12,535 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -236,6 +236,7 @@ The report stores the input of every tool call and the files the checks read, so
 | 2 | usage error, such as a baseline identical to the skill |
 | 3 | `no clear difference`: inconclusive, never a pass |
 | 4 | `hurts` |
+| 3 | also a run that `--max-cost-usd` stopped before every case ran, whatever the verdict over the cases it has |
 | 5 | every run of an arm errored, for example `claude` could not start: no result at all |
 
 A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `agent-config-evals compare ... || [ $? -eq 3 ]`.
@@ -278,9 +279,11 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `--config` takes a project root (`CLAUDE.md`, `AGENTS.md` and `.claude/`) or a directory shaped like `~/.claude` (`CLAUDE.md`, `rules/`, `agents/`, `skills/`). Only memory files, rules, subagents and skills are copied into the run. Settings, hooks, credentials and transcripts stay where they are, so you can point it at your real `~/.claude`. An artifact can be a directory: `.claude/skills/pr-audit` is one skill, and `.claude/rules` is every rule at once.
 
+A project root is also searched for `<subdir>/.claude/skills/`, the nested skills Claude Code loads the first time the agent reads or edits a file under `<subdir>`. They keep their path as artifacts, such as `apps/web/.claude/skills/deploy`, and reports show them as `apps/web:deploy`. Hidden directories and `node_modules` are not searched. The Claude Code documentation says nested skills do not load while its sandbox is on (read on 2026-12-07, not reproduced here), and `obey` turns the sandbox on when a tool that runs commands is allowed, so it warns about a case on a nested skill and points at `--no-sandbox`.
+
 `agent-config-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
-`obey` writes its own report format. `diff` reads it, and `regrade` does not yet. It runs `--split test` cases but does not count how often you have looked at them.
+`obey` writes its own report format, which `diff` and `regrade` read. It runs `--split test` cases but does not count how often you have looked at them.
 
 ### How many cases a verdict needs
 
@@ -364,7 +367,7 @@ Claude Code reads `AGENTS.md` and reports no load for it, so `validate` refuses 
 uv run agent-config-evals lint --config examples/zebra-routing/config --repo examples/zebra-routing/suite/files --budget 2000
 ```
 
-`lint --config` makes no model calls and takes a project root or a directory shaped like `~/.claude`. It prints how many characters enter the context of every session: memory files and rules without `paths` whole, and the description of each skill and subagent.
+`lint --config` makes no model calls and takes a project root or a directory shaped like `~/.claude`. It prints how many characters enter the context of every session: memory files and rules without `paths` whole, and the description of each skill and subagent. A nested skill is linted like the others and is not counted, because it is not there when a session starts; one line per subdirectory lists them.
 
 ```
 always loaded: 126 / 2000 chars (memory 38, rules 0, descriptions 88); 0 error(s), 0 warning(s)
@@ -378,7 +381,7 @@ It also reports files that sit in the configuration without taking effect:
 - A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
 - With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
-- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory gets a warning: Claude Code accepts both names, and a report can show the skill under either. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
+- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory gets a warning: Claude Code accepts both names, and a report can show the skill under either. Only `.claude/skills/<name>/SKILL.md` is read as a skill, at the root or under a subdirectory, and a `SKILL.md` one level deeper is not.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
 
@@ -473,6 +476,14 @@ uv run agent-config-evals regrade runs/<timestamp>-compare/compare.json examples
 
 Only the judge calls cost anything, so the effect of a new grader is not mixed with the agent's run-to-run variance. A stored answer was written for one prompt and one set of `files/`, so each report records a sha256 of both per case, and `regrade` refuses a case whose prompt or files changed since. A report from before 0.5.0 has no such record and is accepted only while `evals/` is byte-identical to the one that produced it. The new report keeps the source's `meta`, adds `judge_model`, `evals_sha256` and a `regrade_of` block with the source's sha256 and agent cost, and `diff` compares the two.
 
+An `obey` report is graded the same way, with the suite in place of the skill:
+
+```sh
+uv run agent-config-evals regrade runs/<timestamp>-obey/obey.json examples/git-conventions/suite
+```
+
+Each artifact is judged again and the adjustment over the artifacts is worked out again. A case added to the suite after the run is left out, and a case that is gone, that moved to another artifact, or whose prompt or files changed is refused. The new report records `suite_sha256` of the suite that graded it.
+
 ## Compare two runs
 
 Each command writes a JSON report under `runs/<timestamp>-<command>/` with every run's final answer, check results, tokens and cost, plus a `meta` block: agent-config-evals and Claude Code versions, the model seen in the stream, sha256 of the skill without `evals/` and of `evals/` alone, neighbours, sha256 of the `--memory` files, `-n` and seed.
@@ -537,7 +548,7 @@ A prompt whose runs all errored, or an arm with no graded run, is an error. A `c
 
 ### A score per item
 
-The scorecard has one line per memory file, rule, subagent and skill. Each report says something about some of them, on a scale from 0 to 100:
+The scorecard has one line per memory file, rule, subagent and skill. A skill is shown under its directory: with `--config`, a `compare` or `triggers` report written under the `name` of its frontmatter joins that line, as long as one root skill declares the name and no other skill has it as its directory. Each report says something about some of them, on a scale from 0 to 100:
 
 | Dimension | What it is | Comes from |
 |---|---|---|
@@ -601,7 +612,7 @@ Every run uses your Claude Code login and spends your usage or credit. Bash, Wri
 
 Allowing Bash, Write, Edit or NotebookEdit also confines the run. Bash goes into the Claude Code sandbox: on 2026-12-05 with Claude Code 2.1.325 on Linux, a `touch` in the home directory failed with `Read-only file system` and a `curl` to `example.com` was denied, while a write inside the run's directory worked. The file tools refuse to write outside that directory. The run also sets `sandbox.failIfUnavailable` and turns `sandbox.allowUnsandboxedCommands` off, which the Claude Code documentation describes as refusing to start without a sandbox and refusing to retry a command outside it; we have not tested a machine without one. `--no-sandbox` turns all of this off for a skill whose commands need the network; reads outside the directory are not blocked either way. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
-`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
+`--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `--max-cost-usd` caps a whole `triggers`, `compare`, `obey` or `route`: once that much is spent no new run starts, and the report covers the cases or prompts that had every run. The runs go case by case for that, so a stopped comparison never has one arm without the other. `stopped_at_cost_cap` in the report names what was left out and what was paid for runs that are not in the results, the command prints the same and exits 3 where it would exit 0, and a cap too low for one whole case ends in exit 5 with no report. The runs in flight when the cap is reached finish, so with `-j N` the total can pass it by up to N runs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
 
 ## Tests
 
@@ -619,23 +630,30 @@ CI runs the same checks on every pull request to `develop` and `main`, the tests
 Line coverage says a test ran the code; mutation testing says whether a test would notice the code being wrong. [mutmut](https://github.com/boxed/mutmut) makes thousands of small changes to `src/` (`==` to `!=`, a number off by one, an argument dropped) and runs the tests against each one. A change no test fails on is a survivor.
 
 ```sh
-uv run mutmut run --max-children 4     # 36 minutes on the machine of the last full run
+uv run mutmut run --max-children 8     # 25 minutes on the machine of the last full run
 uv run mutmut results                  # survivors only
 uv run mutmut show <name>              # the diff of one survivor
 ```
 
-The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 7,314 mutants: the tests killed 7,098, 12 timed out, and 204 survived. Counting the timeouts as caught, that is 97.2%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
+The last full run, on 2026-12-07 with Python 3.14 and mutmut 3.10.0, made 12,535 mutants: the tests killed 12,449, 14 timed out, and 72 survived. Counting the timeouts as caught, that is 99.4%. One survivor changed a condition and got a test after the run. The 71 left were read one by one:
 
-- 175 change only text: 137 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
-- 29 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 5 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.0F` and `.1F` for `.0f` and `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
+- 14 reword the message of an `assert` that guards a state the code never reaches.
+- 57 change other text: the wording or the case of a message, the separator between names in a list, a fallback label such as `n/a` or `none`, the letter case of a number format, the sentence that names the statistical method in a report, the 70 characters at which `diff` cuts a prompt, and the p-value at which the output switches to `under 0.0001`.
 
-No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
+No survivor changes a verdict, a score, an exit code or what is passed to `claude`. The help texts live in `cli_help.py`, which is left out of mutation because a reworded line breaks nothing. 112 lines of code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host, `strict=True` in a `zip` whose lengths are equal by construction) are marked `# pragma: no mutate` with the reason, one expression per line, so the marker hides as little as it can. A marker hides every mutant of its line, so a few of them also hide mutants that a test would catch.
 
-`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 204 mutants survive.
+The round before this one, on the same day and before the tests it led to, left 336 survivors, 180 of them in code: 114 now fail a test and 66 got a marker. Reading them found one bug (#103).
+
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 71 mutants survive.
+
+## Other tools
+
+[docs/comparison.md](docs/comparison.md) sets this tool next to `claude plugin eval`, skill-creator, promptfoo, Tessl, Inspect AI, LangSmith, Braintrust and the smaller open source projects we found, capability by capability, with the page each cell comes from. It was read on 2026-12-07 from documentation alone: we ran none of the other tools. It also lists where they do more, such as other agents, container isolation and token cost per item.
 
 ## Limits
 
 - Only Claude Code. Other agents are out of scope.
+- No public benchmark was run with this tool. The check against SWE-Skills-Bench uses the results its authors published, and the 22 skills above are private.
 - The description budget is a reported figure, not one this project measured.
 - Trigger rates depend on the model and on the other skills Claude Code ships with, which stay visible even with `--setting-sources project`. Record the model and the CLI version with your results.
 - The rubric judge is one Claude call per check. `calibrate` measures it against your grades; the bundled labels are six examples, not a calibration.

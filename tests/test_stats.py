@@ -133,6 +133,16 @@ def test_paired_bootstrap_is_reproducible_by_seed_and_defaults_to_seed_zero() ->
     assert (defaults["seed"], defaults["iterations"], defaults["confidence"]) == (0, 10_000, 0.95)
 
 
+def test_bootstrap_replicates_are_rounded_to_twelve_decimal_places() -> None:
+    # Three cases of three runs give ninths, which never end: what is reported is the twelve places kept.
+    cases = [([True, True, False], [False, False, False])] * 3
+
+    _, replicates = paired_bootstrap(cases, seed=0, iterations=50)
+
+    assert replicates == [round(value, 12) for value in replicates]
+    assert any(value != round(value, 11) for value in replicates)
+
+
 def test_paired_bootstrap_rejects_a_case_missing_an_arm() -> None:
     with pytest.raises(ValueError, match=r"^every case needs at least one result in each arm$"):
         paired_bootstrap_diff_ci([([True], [])])
@@ -220,6 +230,10 @@ def test_the_fewest_cases_for_a_verdict_grow_with_the_comparisons_read_together(
     assert family * 2 / 2**cases <= 0.05 < family * 2 / 2 ** (cases - 1)
 
 
+def test_a_comparison_read_alone_needs_six_cases() -> None:
+    assert min_exact_cases() == 6
+
+
 def test_the_sign_flip_p_value_needs_a_case() -> None:
     with pytest.raises(ValueError, match="at least one case"):
         sign_flip_p_value([])
@@ -239,6 +253,13 @@ def test_with_one_or_two_runs_per_case_the_verdict_is_from_the_exact_test(runs: 
     assert judged(perfect(5)) == ("no clear difference", 2 / 32)
     assert judged(perfect(6)) == ("helps", 2 / 64)
     assert judged([(without, with_it) for with_it, without in perfect(6)]) == ("hurts", 2 / 64)
+
+
+def test_a_p_value_exactly_at_the_level_is_a_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No share of flips is exactly 0.05, so the level is moved onto one: 2 flips in 64.
+    monkeypatch.setattr("agent_config_evals.stats.ALPHA", 2 / 64)
+
+    assert judged([([True], [False])] * 6) == ("helps", 2 / 64)
 
 
 def test_with_three_runs_per_case_the_verdict_is_from_the_interval() -> None:
@@ -347,6 +368,10 @@ def test_holm_multiplies_the_smallest_by_the_count_and_never_lets_a_larger_one_f
 )
 def test_the_detectable_difference(cases: int, runs: int, baseline: float, expected: float | None) -> None:
     assert detectable_difference(cases, runs, baseline) == (expected and pytest.approx(expected, abs=0.001))
+
+
+def test_the_detectable_difference_assumes_a_baseline_of_a_half() -> None:
+    assert detectable_difference(10, 3) == detectable_difference(10, 3, 0.5)
 
 
 def test_more_power_asks_for_a_larger_difference_and_the_default_is_80_percent() -> None:

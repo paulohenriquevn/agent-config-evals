@@ -197,6 +197,10 @@ def test_each_item_gets_one_call_and_its_own_cases(tmp_path: Path) -> None:
         (case(prompt=""), "case 1 (branch): prompt: missing"),
         (case(checks=[]), "case 1 (branch): checks: needs at least one check"),
         (case(checks="none"), "case 1 (branch): checks: needs at least one check"),
+        (case(checks=None), "case 1 (branch): checks: needs at least one check"),
+        # A check that is no mapping has no type to refuse: the validation says what it must be.
+        (case(checks=["contains"]), "case 1 (branch): checks[0]: must be a single-key mapping, one of "),
+        (case(checks=[7]), "case 1 (branch): checks[0]: must be a single-key mapping, one of "),
         ("not a case", "case 1: not a mapping"),
     ],
 )
@@ -252,6 +256,16 @@ def test_a_written_case_keeps_the_order_of_its_fields_its_accents_and_its_long_l
         "known_bad",
     ]
     assert f"prompt: {prompt}\n" in text
+
+
+def test_a_line_of_a_written_case_is_folded_only_past_100_columns(tmp_path: Path) -> None:
+    config, suite = config_at(tmp_path / "cfg", {"CLAUDE.md": "Use git switch.\n"}), tmp_path / "suite"
+    fits, too_long = "x" * 92, "y" * 93  # after `prompt: ` the first ends at column 100 and the second at 101
+
+    run_draft(config, suite, Replies({"cases": [case("fits", f"{fits} tail"), case("long", f"{too_long} tail")]}))
+
+    assert (suite / "cases" / "claude-fits" / "outcome.yaml").read_text().startswith(f"prompt: {fits} tail\n")
+    assert (suite / "cases" / "claude-long" / "outcome.yaml").read_text().startswith(f"prompt: {too_long}\n  tail\n")
 
 
 def test_a_case_file_that_cannot_be_read_does_not_hide_the_prompts_after_it(tmp_path: Path) -> None:
@@ -358,6 +372,41 @@ def test_routing_is_written_readable_into_a_suite_that_does_not_exist_yet(tmp_pa
 
     text = (suite / "routing.yaml").read_text(encoding="utf-8")
     assert draft.routing == 2 and text.startswith(f"- prompt: {prompt}\n  agent: zebra-reporter\n  expected: true\n")
+
+
+def test_a_line_of_the_written_routing_is_folded_only_past_100_columns(tmp_path: Path) -> None:
+    config, suite = agent_config(tmp_path / "cfg"), tmp_path / "suite"
+    fits, too_long = "x" * 90, "y" * 91  # after `- prompt: ` the first ends at column 100 and the second at 101
+    routing = [{"prompt": f"{fits} tail", "expected": True}, {"prompt": f"{too_long} tail", "expected": False}]
+
+    run_draft(config, suite, Replies({"routing": routing}), [".claude/agents/reporter.md"])
+
+    text = (suite / "routing.yaml").read_text()
+    assert f"- prompt: {fits} tail\n" in text and f"- prompt: {too_long}\n    tail\n" in text
+
+
+def test_an_entry_without_a_prompt_in_the_routing_file_is_not_the_prompt_none(tmp_path: Path) -> None:
+    config, suite = agent_config(tmp_path / "cfg"), tmp_path / "suite"
+    suite.mkdir()
+    (suite / "routing.yaml").write_text(yaml.safe_dump([{"agent": "zebra-reporter", "expected": True}]))
+    routing = [{"prompt": "None", "expected": True}, {"prompt": "What is HTTP 404?", "expected": False}]
+
+    (draft,) = run_draft(config, suite, Replies({"routing": routing}), [".claude/agents/reporter.md"])
+
+    assert draft.rejected == ["routing: [0].prompt: missing"]
+
+
+def test_the_problems_of_a_routing_file_are_listed_in_the_order_of_its_keys(tmp_path: Path) -> None:
+    config, suite = agent_config(tmp_path / "cfg"), tmp_path / "suite"
+    suite.mkdir()
+    kept = "- prompt: Earlier prompt.\n  zeta: 1\n  agent: zebra-reporter\n  alpha: 2\n  expected: true\n"
+    (suite / "routing.yaml").write_text(kept)
+
+    (draft,) = run_draft(config, suite, Replies({"routing": ROUTING}), [".claude/agents/reporter.md"])
+
+    (reason,) = draft.rejected
+    assert reason.startswith("routing: [0].zeta: unknown key, ") and "; [0].alpha: unknown key, " in reason
+    assert (suite / "routing.yaml").read_text() == kept
 
 
 @pytest.mark.parametrize("text", ["prompt: p\nagent: zebra-reporter\n", "- [unclosed\n", "just text\n"])

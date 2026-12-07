@@ -384,6 +384,12 @@ def test_strict_frontmatter_names_the_file_and_the_yaml_error(skill_dir: Path) -
         read_frontmatter(skill_dir / "SKILL.md")
 
 
+def test_strict_frontmatter_that_is_no_mapping_names_the_file_and_says_so(skill_dir: Path) -> None:
+    write_skill_md(skill_dir, "---\n- a\n---\n")
+    with pytest.raises(SpecError, match=r"SKILL.md: frontmatter must be a mapping$"):
+        read_frontmatter(skill_dir / "SKILL.md")
+
+
 def test_regex_checks_match_at_the_start_of_any_line() -> None:
     answer = "Summary\nCODE-42 is healthy"
     assert deterministic_check_passes(Check("regex", "^CODE-\\d+"), answer)

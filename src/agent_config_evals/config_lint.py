@@ -52,6 +52,8 @@ def always_loaded(config: AgentConfig) -> list[tuple[str, str, int]]:
     Memory files and rules without `paths` load whole. A skill or a subagent loads its description only.
     """
     has_claude_md = "CLAUDE.md" in config.artifacts()
+    # A nested skill enters the context only after the agent touches a file of its subdirectory.
+    starting_skills = {skill.seen_at for skill in config.skills() if not skill.scope}
     loaded = []
     for source, seen_at in config.files:
         if seen_at in CLAUDE_MEMORY or (seen_at == "AGENTS.md" and not has_claude_md):
@@ -59,7 +61,7 @@ def always_loaded(config: AgentConfig) -> list[tuple[str, str, int]]:
         elif seen_at.startswith(RULES) and seen_at.endswith(".md"):
             if not rule_paths(source):
                 loaded.append((seen_at, "rule", len(_read(source))))
-        elif _is_agent(seen_at) or _is_skill(seen_at):
+        elif _is_agent(seen_at) or seen_at in starting_skills:
             description = _text(_frontmatter(source)[0].get("description"))
             if description:
                 loaded.append((seen_at, "description", len(description)))
@@ -72,11 +74,6 @@ def _read(source: Path) -> str:
 
 def _is_agent(seen_at: str) -> bool:
     return seen_at.startswith(AGENTS) and seen_at.endswith(".md")
-
-
-def _is_skill(seen_at: str) -> bool:
-    # .claude/skills/<name>/SKILL.md and nothing deeper. Rules and subagents are told apart before this is asked.
-    return seen_at.count("/") == 3 and seen_at.endswith("/SKILL.md")
 
 
 def glob_matches(pattern: str, path: str) -> bool:
@@ -208,10 +205,9 @@ def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
     """What `lint <skill dirs>` says about a set of skills, for the skills of a configuration."""
     issues = []
     skills: list[tuple[str, str, str]] = []
-    defined_in: dict[str, str] = {}
-    for source, seen_at in config.files:
-        if not seen_at.startswith(SKILLS) or not _is_skill(seen_at):
-            continue
+    defined_in: dict[tuple[str, str], str] = {}
+    for skill in config.skills():
+        source, seen_at = skill.source, skill.seen_at
         data, yaml_error, missing_frontmatter = _frontmatter(source)
         if missing_frontmatter is not None:
             issues.append(LintIssue("error", "skill-frontmatter", f"{seen_at}: {missing_frontmatter}", (seen_at,)))
@@ -223,7 +219,7 @@ def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
                 LintIssue("error", "skill-frontmatter", f"{seen_at}: missing {', '.join(missing)}", (seen_at,))
             )
             continue
-        directory = seen_at.split("/")[-2]
+        directory = skill.directory
         if name != directory:
             # Claude Code takes both names. Our reports name a skill by one and the configuration by the other.
             issues.append(
@@ -253,18 +249,21 @@ def _skill_issues(config: AgentConfig, overlap: float) -> list[LintIssue]:
                     (seen_at,),
                 )
             )
-        if name in defined_in:
+        # A nested skill named like another one stays available under `<subdir>:<name>`, so only the same
+        # name twice in one `.claude/skills/` is a collision.
+        declared = (skill.scope, name)
+        if declared in defined_in:
             issues.append(
                 LintIssue(
                     "error",
                     "duplicate-skill",
-                    f"{name}: defined in {defined_in[name]} and {seen_at}",
-                    (defined_in[name], seen_at),
+                    f"{name}: defined in {defined_in[declared]} and {seen_at}",
+                    (defined_in[declared], seen_at),
                 )
             )
             continue
-        defined_in[name] = seen_at
-        skills.append((name, description, seen_at))
+        defined_in[declared] = seen_at
+        skills.append((f"{skill.scope}:{name}" if skill.scope else name, description, seen_at))
     for i, (name, description, seen_at) in enumerate(skills):
         for other, other_description, other_seen_at in skills[i + 1 :]:
             score = similarity(description, other_description)
@@ -303,6 +302,18 @@ def lint_config(
             )
         )
     return issues + _rule_issues(config, repo) + _agent_issues(config, overlap) + _skill_issues(config, overlap)
+
+
+def nested_skill_lines(config: AgentConfig) -> list[str]:
+    """One line per subdirectory that brings skills of its own, since they are not there when a session starts."""
+    by_scope: dict[str, list[str]] = {}
+    for skill in config.skills():
+        if skill.scope:
+            by_scope.setdefault(skill.scope, []).append(skill.directory)
+    return [
+        f"nested skills of {scope}, loaded once the agent reads or edits a file there: {', '.join(sorted(names))}"
+        for scope, names in sorted(by_scope.items())
+    ]
 
 
 def config_summary(config: AgentConfig, budget: int | None) -> str:

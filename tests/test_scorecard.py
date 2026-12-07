@@ -101,7 +101,16 @@ def test_a_path_names_an_item(artifact: str, key: tuple[str, str]) -> None:
 
 @pytest.mark.parametrize(
     ("precision", "recall", "expected"),
-    [(1.0, 1.0, 1.0), (1.0, 0.5, 2 / 3), (0.5, 1.0, 2 / 3), (None, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, None, None)],
+    [
+        (1.0, 1.0, 1.0),
+        (1.0, 0.5, 2 / 3),
+        (0.5, 1.0, 2 / 3),
+        (None, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        (1.0, None, None),
+        # A report edited by hand, or cut short: a recall with no precision still scores 0.
+        (None, 0.5, 0.0),
+    ],
 )
 def test_f1(precision: float | None, recall: float | None, expected: float | None) -> None:
     assert f1(precision, recall) == pytest.approx(expected)
@@ -497,6 +506,23 @@ def test_junit_without_a_line_fails_no_item_and_without_items_has_no_such_suite(
     assert "average_score" not in properties(ElementTree.fromstring(to_junit([], ITEMS[1:2])).findall("testsuite")[0])
 
 
+def test_junit_fails_an_item_that_regressed_even_when_no_run_measured_it() -> None:
+    item = Item("rule", "r", {"lint": 50.0}, ("warning rule-frontmatter",))
+    other = Item("rule", "s", {"lint": 100.0})
+    changes = [Change("rule", "r", None, None, "keep", "improve"), Change("rule", "s", None, None, "keep", "measure")]
+
+    root = ElementTree.fromstring(to_junit([], [item, other], None, changes))
+
+    assert root.attrib == {"name": "agent-config-evals", "tests": "2", "failures": "1", "errors": "0", "skipped": "1"}
+    regressed, same = root.findall("testsuite/testcase")
+    assert [child.tag for child in regressed] == ["properties", "failure"]
+    assert regressed.find("failure").attrib == {  # type: ignore[union-attr]
+        "message": "was keep in the baseline and is improve now",
+        "type": "regression",
+    }
+    assert [child.tag for child in same] == ["properties", "skipped"]
+
+
 def test_an_item_under_the_line_fails_the_gate() -> None:
     assert failed([], ITEMS, 60) is True
     assert failed([], ITEMS, 50) is False
@@ -779,6 +805,29 @@ def unclear_obey(verdict: str = "no clear difference", **difference: Any) -> Any
             {"value": 0.2, "paired_cases": 6, "p_value_holm": 0.4, "cases_needed": 9},
             "a difference of +20% is not clear with 6 cases; about 9 would settle it",
         ),
+        # A p-value on the threshold is a clear result, as it is for the verdict.
+        (
+            {
+                "value": 1.0,
+                "paired_cases": 6,
+                "test": "exact paired sign-flip over cases",
+                "p_value": 0.05,
+                "p_value_holm": 0.1,
+            },
+            (
+                "a difference of +100% in 6 cases is clear alone and does not survive the adjustment for the other "
+                "files of the run"
+            ),
+        ),
+        # An interval that touches zero is not clear, on either side.
+        (
+            {"value": 0.33, "ci95_low": 0.0, "paired_cases": 6, "p_value_holm": 0.098, "cases_needed": 9},
+            "a difference of +33% is not clear with 6 cases; about 9 would settle it",
+        ),
+        (
+            {"value": -0.33, "ci95_low": -0.6, "ci95_high": 0.0, "paired_cases": 6, "p_value_holm": 0.098},
+            "a difference of -33% is not clear with 6 cases",
+        ),
         ({"value": 0.3}, "no difference found with it or without it"),
         ({"value": 0.3, "paired_cases": 0}, "no difference found with it or without it"),
     ],
@@ -823,6 +872,12 @@ def test_the_line_of_the_score_is_applied_to_both_sides() -> None:
     (change,) = compare_scorecards([measured("a", 80.0)], [measured("a", 60.0)], min_score=70)
 
     assert (change.action_before, change.action_after, change.regressed) == ("keep", "improve", True)
+
+
+def test_an_item_already_under_the_line_in_the_baseline_did_not_regress() -> None:
+    (change,) = compare_scorecards([measured("a", 60.0)], [measured("a", 60.0)], min_score=70)
+
+    assert (change.action_before, change.action_after, change.regressed) == ("improve", "improve", False)
 
 
 @pytest.mark.parametrize(

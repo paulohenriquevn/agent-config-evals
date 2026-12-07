@@ -17,12 +17,13 @@ and one action that `advise` derives from the facts above: remove, improve, rete
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from .agent_config import AgentConfig
+from .agent_config import AgentConfig, skill_of
 from .config_lint import always_loaded
 from .lint import LintIssue
 from .stats import ALPHA
@@ -35,6 +36,8 @@ MEASURED = ("followed", "effect", "reached")
 KINDS = ("memory", "rule", "agent", "skill", "other")
 MEMORY_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md")
 LINT_CLEAN, LINT_WARNING, LINT_ERROR = 100.0, 50.0, 0.0
+# What an exact test without a p-value counts as: not clear. Any value over ALPHA says the same.
+NO_P_VALUE = 1.0
 # In the order a reader should act on them.
 ACTIONS = ("remove", "improve", "retest", "measure", "keep")
 
@@ -68,8 +71,9 @@ def item_key(artifact: str, agents: dict[str, str]) -> tuple[str, str]:
     if artifact in MEMORY_FILES:
         return "memory", artifact
     parts = path.parts
-    if parts[:2] == (".claude", "skills") and len(parts) > 2:
-        return "skill", parts[2]
+    placed = skill_of(artifact)
+    if placed is not None:
+        return "skill", f"{placed[0]}:{placed[1]}" if placed[0] else placed[1]
     if parts[:2] == (".claude", "agents") and path.suffix == ".md":
         return "agent", agents.get(artifact, path.stem)
     if parts[:2] == (".claude", "rules") and path.suffix == ".md":
@@ -123,7 +127,14 @@ def _measurements(
     else:
         for target in data.get("targets") or []:
             about = (target["kind"], target["target"])
-            key = ("agent", target["target"]) if target["kind"] == "agent" else item_key(target["target"], agents)
+            key = (
+                ("agent", target["target"])
+                if target["kind"] == "agent"
+                else item_key(
+                    target["target"],
+                    agents,  # pragma: no mutate (read only for a file under agents/, and none has a load to report)
+                )
+            )
             # `route` writes one check per prompt, in the order of the prompts.
             checks = [suite.checks[i] for i, p in enumerate(data["prompts"]) if (p["kind"], p["target"]) == about]
             yield key, _reached(target.get("precision"), target.get("recall")), {"missed": _missed(checks)}
@@ -142,11 +153,24 @@ def _unclear(outcome: dict[str, Any]) -> str:
     in_cases = f"{cases} case{'' if cases == 1 else 's'}"
     if not difference["value"]:
         return f"the same pass rate with it and without it in {in_cases}"
-    if str(difference.get("test", "")).startswith("exact"):
+    test = difference.get(
+        "test",
+        "",  # pragma: no mutate (None reads as a test that is not the exact one, as the empty text does)
+    )
+    if str(test).startswith("exact"):
         # The verdict of few runs per case is the exact test's, whatever the interval shows.
-        alone = (difference.get("p_value") or 1.0) <= ALPHA
+        alone = (difference.get("p_value") or NO_P_VALUE) <= ALPHA
     else:
-        alone = difference.get("ci95_low", 0) > 0 or difference.get("ci95_high", 0) < 0
+        # Reading the report already required both bounds of a difference, so neither default is ever used.
+        low = difference.get(
+            "ci95_low",
+            0,  # pragma: no mutate (the report always has the key)
+        )
+        high = difference.get(
+            "ci95_high",
+            0,  # pragma: no mutate (the report always has the key)
+        )
+        alone = low > 0 or high < 0
     if alone and difference.get("p_value_holm") is not None:
         return (
             f"a difference of {difference['value']:+.0%} in {in_cases} is clear alone and does not survive "
@@ -176,14 +200,24 @@ def build_scorecard(
     findings: dict[tuple[str, str], list[LintIssue]] = {}
     facts: dict[tuple[str, str], dict[str, Any]] = {}
     loaded: dict[tuple[str, str], int] = {}
+    renamed: dict[str, str] = {}
     if config is not None:
         for file, _, chars in always_loaded(config):
             loaded[item_key(file, agents)] = chars
-        artifacts = set(config.artifacts())
-        for artifact in sorted(artifacts):
+        skills = config.skills()
+        labels = {skill.label for skill in skills}
+        # A report of `compare` or `triggers` names a skill by its frontmatter, and the configuration by its
+        # directory. They are one item, under the directory, unless the name is the directory of another skill.
+        named = Counter(skill.name for skill in skills if not skill.scope)
+        renamed = {
+            skill.name: skill.label
+            for skill in skills
+            if not skill.scope and skill.name not in labels and named[skill.name] == 1
+        }
+        for artifact in sorted(config.artifacts()):
             key = item_key(artifact, agents)
             # A directory under skills/ without its own SKILL.md, such as a trash folder, is not a skill.
-            if key[0] == "skill" and f".claude/skills/{key[1]}/SKILL.md" not in artifacts:
+            if key[0] == "skill" and key[1] not in labels:
                 continue
             dimensions.setdefault(key, {})
             findings.setdefault(key, [])
@@ -192,8 +226,9 @@ def build_scorecard(
                 findings.setdefault(item_key(file, agents), []).append(issue)
     for suite in suites:
         for key, measured, said in _measurements(suite, agents):
-            dimensions.setdefault(key, {}).update(measured)
-            facts.setdefault(key, {}).update(said)
+            item = ("skill", renamed.get(key[1], key[1])) if key[0] == "skill" else key
+            dimensions.setdefault(item, {}).update(measured)
+            facts.setdefault(item, {}).update(said)
     items = []
     for key in sorted(dimensions, key=lambda k: (KINDS.index(k[0]), k[1])):
         found = dict(dimensions[key])

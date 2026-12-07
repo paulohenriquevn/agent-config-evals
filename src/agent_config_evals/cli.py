@@ -18,14 +18,17 @@ from typing import Any
 import yaml
 
 from . import __version__
-from .agent_config import load_agent_config
+from .agent_config import load_agent_config, skill_of
 from .checks import ClaudeJudge, ClaudePairJudge
-from .config_lint import config_summary, lint_config
+from .cli_help import HELP
+from .config_lint import config_summary, lint_config, nested_skill_lines
 from .draft import DEFAULT_CASES, DraftError, draft_lines, run_draft
 from .draft import failed as draft_failed
 from .evals import (
     CalibrationReport,
     CompareReport,
+    CostCapError,
+    Cut,
     LabeledAnswer,
     ObeyReport,
     RegradeError,
@@ -37,12 +40,13 @@ from .evals import (
     run_compare,
     run_obey,
     run_regrade,
+    run_regrade_obey,
     run_route,
     run_triggers,
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
-from .receipt import DiffError, build_config_meta, build_meta, diff_reports, tree_hash
+from .receipt import DiffError, build_config_meta, build_meta, diff_reports, dir_hash, tree_hash
 from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_lines, to_junit
 from .report_page import to_html
 from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
@@ -112,6 +116,26 @@ def obey_exit_code(report: ObeyReport) -> int:
     return next((code for code in (EXIT_INFRASTRUCTURE, EXIT_WORSE, EXIT_INCONCLUSIVE) if code in codes), EXIT_OK)
 
 
+def cut_line(cut: Cut, unit: str) -> str:
+    """What a run stopped by its cost cap left out, for the person who reads only the terminal."""
+    left = f"{len(cut.not_run)} {unit}(s) left out: {', '.join(name[:40] for name in cut.not_run[:5])}"
+    more = f" and {len(cut.not_run) - 5} more" if len(cut.not_run) > 5 else ""
+    paid = (
+        f"; {cut.discarded_runs} run(s) of them finished and are not in the results (${cut.discarded_cost_usd:.4f})"
+        if cut.discarded_runs
+        else ""
+    )
+    return f"stopped at the cost cap of ${cut.max_cost_usd}: {left}{more}{paid}"
+
+
+def _cut_exit(cut: Cut | None, unit: str, code: int) -> int:
+    """A run cut short did not measure what was asked: it never exits 0."""
+    if cut is None:
+        return code
+    print(cut_line(cut, unit), file=sys.stderr)
+    return code or EXIT_INCONCLUSIVE
+
+
 def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
@@ -122,7 +146,11 @@ def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name
     run_dir = out_dir / f"{stamp}-{command}"
     run_dir.mkdir(parents=True)
     path = run_dir / f"{report_name or command}.json"
-    text = json.dumps(data, indent=2, ensure_ascii=False)
+    text = json.dumps(
+        data,
+        indent=2,
+        ensure_ascii=False,  # pragma: no mutate (None is just as falsy)
+    )
     path.write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
     return path
 
@@ -296,6 +324,8 @@ def _lint_config(args: argparse.Namespace) -> int:
         print(issue)
     errors = sum(i.severity == "error" for i in issues)
     warnings = len(issues) - errors
+    for line in nested_skill_lines(config):
+        print(line)
     print(f"{config_summary(config, args.budget)}; {errors} error(s), {warnings} warning(s)")
     return EXIT_INVALID if errors or (args.strict and warnings) else EXIT_OK
 
@@ -352,7 +382,7 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     neighbours = _neighbours(args)
     memory = _memory(args)
     runner = ClaudeRunner(_config(args, neighbours, memory))
-    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs)
+    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs, max_cost_usd=args.max_cost_usd)
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
@@ -367,8 +397,9 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     data["meta"]["split"] = args.split
     test_set = _trigger_test_set(triggers)
     _record_test_exposure(data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, test_set)
+    data["meta"]["max_cost_usd"] = args.max_cost_usd
     print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
-    return EXIT_OK
+    return _cut_exit(report.cut, "prompt", EXIT_OK)
 
 
 def _num(v: float | None, fmt: str = ".0f") -> str:
@@ -477,6 +508,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         workers=args.jobs,
         pair_judge=ClaudePairJudge(judge_runner),
         baseline_skill=baseline_skill,
+        max_cost_usd=args.max_cost_usd,
     )
     if baseline_skill is not None:
         assert report.without_skill is not None, "a baseline version always runs the second arm"
@@ -498,8 +530,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
     _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(cases))
     if baseline_skill is not None:
         data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
+    data["meta"]["max_cost_usd"] = args.max_cost_usd
     print(f"report: {_write_report(Path(args.out), 'compare', data)}")
-    return _report_exit(report)
+    return _cut_exit(report.cut, "case", _report_exit(report))
 
 
 def above_alpha(p_value: float | None) -> str:
@@ -540,6 +573,20 @@ def print_obey(report: ObeyReport) -> None:
     print(f"verdict: {report.verdict}  cost ${report.cost_usd:.4f}")
 
 
+def nested_under_sandbox(cases: Sequence[OutcomeCase], sandboxed: bool) -> list[str]:
+    """The nested skills a sandboxed run would measure without ever loading them, as the documentation has it."""
+    nested = sorted(
+        {case.artifact for case in cases if case.artifact and (skill_of(case.artifact) or ("", ""))[0]}
+        if sandboxed
+        else ()
+    )
+    return [
+        f"{artifact} is a nested skill, and the Claude Code documentation says nested skills do not load while "
+        "its sandbox is on, which the tools allowed here turn on; pass --no-sandbox to measure it"
+        for artifact in nested
+    ]
+
+
 def cmd_obey(args: argparse.Namespace) -> int:
     config = load_agent_config(Path(args.config))
     suite = Path(args.suite)
@@ -554,6 +601,8 @@ def cmd_obey(args: argparse.Namespace) -> int:
         print(f"error: no cases in split {args.split!r}", file=sys.stderr)
         return EXIT_USAGE
     run_config = _config(args)
+    for line in nested_under_sandbox(cases, sandboxed=run_config.sandbox_settings() is not None):
+        print(f"warning: {line}", file=sys.stderr)
     judge_runner = _judge_runner(args)
     report = run_obey(
         config,
@@ -564,6 +613,7 @@ def cmd_obey(args: argparse.Namespace) -> int:
         seed=args.seed,
         workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
         pair_judge=ClaudePairJudge(judge_runner),
+        max_cost_usd=args.max_cost_usd,
     )
     print_obey(report)
     data = report.to_dict()
@@ -575,9 +625,10 @@ def cmd_obey(args: argparse.Namespace) -> int:
         split=args.split,
         allow_tools=sorted(args.allow_tools),
         sandbox=run_config.sandbox,
+        max_cost_usd=args.max_cost_usd,
     )
     print(f"report: {_write_report(Path(args.out), 'obey', data)}")
-    return obey_exit_code(report)
+    return _cut_exit(report.cut, "case", obey_exit_code(report))
 
 
 # What `draft` assumes when it says what its suite could show: the defaults of `obey` and `power`, and a gain
@@ -597,7 +648,11 @@ def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: 
     lines = []
     exact = runs < EXACT_UNDER
     # `obey` reads the p-values of its artifacts together, and Holm's adjustment raises the fewest cases with them.
-    floor = min_exact_cases(len(counts)) if exact else 0
+    floor = (
+        min_exact_cases(len(counts))
+        if exact
+        else 0  # pragma: no mutate (1 is the same: an artifact has a case, and no gain needs fewer)
+    )
     for artifact, count in counts.items():
         if count < floor:
             smallest = None
@@ -676,15 +731,17 @@ def cmd_route(args: argparse.Namespace) -> int:
     run_config.record_instructions = True
     runner = ClaudeRunner(run_config)
     workers = args.jobs  # pragma: no mutate (parallelism does not change the results)
-    report = run_route(config, load_routing(suite), runner, args.n, workers, routing_files(suite))
+    report = run_route(config, load_routing(suite), runner, args.n, workers, routing_files(suite), args.max_cost_usd)
     print_route(report)
     data = report.to_dict()
     data["meta"] = build_config_meta(
         "route", config.sha256(), suite, report.records, cli_version(args.claude_bin), args.n, None
     )
-    data["meta"].update(allow_tools=sorted(args.allow_tools), sandbox=run_config.sandbox)
+    data["meta"].update(
+        allow_tools=sorted(args.allow_tools), sandbox=run_config.sandbox, max_cost_usd=args.max_cost_usd
+    )
     print(f"report: {_write_report(Path(args.out), 'route', data)}")
-    return EXIT_OK
+    return _cut_exit(report.cut, "prompt", EXIT_OK)
 
 
 def _case_test_set(cases: list[OutcomeCase]) -> str | None:
@@ -692,20 +749,76 @@ def _case_test_set(cases: list[OutcomeCase]) -> str | None:
     return _test_set_hash([(case_prompt_hash(case), case_files_hash(case)) for case in test_cases])
 
 
+def _regrade_receipt(
+    args: argparse.Namespace, source_meta: dict[str, Any], runs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What a regraded report says about itself: the judge of now, and the report its answers came from."""
+    return {
+        "agent_config_evals_version": __version__,
+        "judge_model": args.model,
+        "judge_cli": cli_version(args.claude_bin),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "regrade_of": {
+            "report": str(Path(args.report).resolve()),
+            "report_sha256": hashlib.sha256(Path(args.report).read_bytes()).hexdigest(),
+            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
+            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
+            or sum(run.get("cost_usd") or 0.0 for run in runs),
+        },
+    }
+
+
+def _regrade_obey(args: argparse.Namespace, source: dict[str, Any]) -> int:
+    suite = Path(args.skill)
+    if _print_issues(validate_suite(suite, None)):
+        return EXIT_INVALID
+    judge_runner = _judge_runner(args)
+    try:
+        report = run_regrade_obey(
+            source,
+            load_suite(suite),
+            ClaudeJudge(judge_runner),
+            pair_judge=ClaudePairJudge(judge_runner),
+            workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
+        )
+    except RegradeError as exc:
+        print(f"error: cannot regrade {args.report}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    print_obey(report)
+    print(f"answers reused from {args.report}; the cost above is the judges only")
+    source_meta = source.get("meta") or {}
+    runs = [
+        run
+        for artifact in source["artifacts"]
+        for arm in ("with_artifact", "without_artifact")
+        for run in artifact[arm].get(
+            "runs",
+            [],  # pragma: no mutate (print_obey has already stopped at an arm that has no runs)
+        )
+    ]
+    data = report.to_dict()
+    data["meta"] = {**source_meta, "suite_sha256": dir_hash(suite), **_regrade_receipt(args, source_meta, runs)}
+    print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='obey')}")
+    return obey_exit_code(report)
+
+
 def cmd_regrade(args: argparse.Namespace) -> int:
     try:
         source = _load_json(args.report)
-        skill = load_skill(Path(args.skill))
     except DiffError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    source_meta = source.get("meta") or {}
+    if source_meta.get("command") == "obey":
+        return _regrade_obey(args, source)
+    if source_meta.get("command") != "compare":
+        print(f"error: {args.report} is not a compare or obey report", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        skill = load_skill(Path(args.skill))
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
-    source_meta = source.get("meta") or {}
-    if source_meta.get("command") != "compare":
-        print(f"error: {args.report} is not a compare report", file=sys.stderr)
-        return EXIT_USAGE
     if source.get("skill") != skill.name:
         print(f"error: {args.report} is a report of skill {source.get('skill')!r}, not {skill.name!r}", file=sys.stderr)
         return EXIT_USAGE
@@ -726,26 +839,8 @@ def cmd_regrade(args: argparse.Namespace) -> int:
     print_compare(report)
     print(f"answers reused from {args.report}; the cost above is the judges only")
     data = report.to_dict()
-    source_bytes = Path(args.report).read_bytes()
-    data["meta"] = {
-        **source_meta,
-        "agent_config_evals_version": __version__,
-        "evals_sha256": evals_now,
-        "judge_model": args.model,
-        "judge_cli": cli_version(args.claude_bin),
-        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "regrade_of": {
-            "report": str(Path(args.report).resolve()),
-            "report_sha256": hashlib.sha256(source_bytes).hexdigest(),
-            # A regraded source stores its runs at zero cost; the agent cost lives in its own regrade_of.
-            "agent_cost_usd": (source_meta.get("regrade_of") or {}).get("agent_cost_usd")
-            or sum(
-                run.get("cost_usd") or 0.0
-                for arm in ("with_skill", "without_skill")
-                for run in (source.get(arm) or {}).get("runs", [])
-            ),
-        },
-    }
+    runs = [run for arm in ("with_skill", "without_skill") for run in (source.get(arm) or {}).get("runs", [])]
+    data["meta"] = {**source_meta, "evals_sha256": evals_now, **_regrade_receipt(args, source_meta, runs)}
     regraded_cases = [case for case in load_cases(skill.path) if case.name in report.case_fingerprints]
     _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(regraded_cases))
     print(f"report: {_write_report(Path(args.out), 'regrade', data, report_name='compare')}")
@@ -938,7 +1033,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     print("\n".join(draft_lines(drafts)))
     if any(draft.drafted for draft in drafts):
-        cases = []
+        cases = []  # pragma: no mutate (only whether it is empty is read)
         if (suite / "cases").is_dir():
             if validate_suite(suite, None):
                 # A case that was there before and does not validate: the draft kept away from it, and so does this.
@@ -1010,32 +1105,30 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-config-evals",
-        description=(
-            "Measure whether the skills, memory files, rules and subagents of a Claude Code setup take effect and help."
-        ),
+        description=(HELP["main description"]),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("new", help="create a skill with evals")
+    p = sub.add_parser("new", help=HELP["new"])
     p.add_argument("name")
-    p.add_argument("--description", required=True, help="when the skill should be used; this is what makes it trigger")
-    p.add_argument("--dir", default=".", help="parent directory (default: current)")
+    p.add_argument("--description", required=True, help=HELP["new --description"])
+    p.add_argument("--dir", default=".", help=HELP["new --dir"])
     p.set_defaults(func=cmd_new)
 
-    p = sub.add_parser("validate", help="check SKILL.md and the eval files")
-    p.add_argument("skill", help="a skill directory, or with --config the directory of a configuration suite")
-    p.add_argument("--config", metavar="DIR", help="check a configuration suite against this agent configuration")
+    p = sub.add_parser("validate", help=HELP["validate"])
+    p.add_argument("skill", help=HELP["validate skill"])
+    p.add_argument("--config", metavar="DIR", help=HELP["validate --config"])
     p.set_defaults(func=cmd_validate)
 
-    p = sub.add_parser("lint", help="check a set of skills offline: description length, budget and overlap")
-    p.add_argument("dirs", nargs="*", help="skill directories, or directories that contain skills")
+    p = sub.add_parser("lint", help=HELP["lint"])
+    p.add_argument("dirs", nargs="*", help=HELP["lint dirs"])
     p.add_argument(
         "--config",
         metavar="DIR",
-        help="check an agent configuration instead: a project root, or a directory shaped like ~/.claude",
+        help=HELP["lint --config"],
     )
-    p.add_argument("--repo", metavar="DIR", help="with --config, the project whose files the rules' paths must match")
+    p.add_argument("--repo", metavar="DIR", help=HELP["lint --repo"])
     p.add_argument(
         "--budget",
         type=int,
@@ -1048,16 +1141,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OVERLAP,
         help=f"similarity that counts as overlap (default: {DEFAULT_OVERLAP})",
     )
-    p.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
+    p.add_argument("--strict", action="store_true", help=HELP["lint --strict"])
     p.set_defaults(func=cmd_lint)
 
     def claude_options(p: argparse.ArgumentParser) -> None:
-        p.add_argument("-j", "--jobs", type=int, default=1, help="runs at the same time (default: 1)")
-        p.add_argument("--model", help="model alias or id passed to claude")
-        p.add_argument("--timeout", type=float, default=300.0, help="seconds per run (default: 300)")
-        p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
-        p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
-        p.add_argument("--out", default="runs", help="report directory (default: runs)")
+        p.add_argument("-j", "--jobs", type=int, default=1, help=HELP["claude --jobs"])
+        p.add_argument("--model", help=HELP["claude --model"])
+        p.add_argument("--timeout", type=float, default=300.0, help=HELP["claude --timeout"])
+        p.add_argument("--max-budget-usd", type=float, help=HELP["claude --max-budget-usd"])
+        p.add_argument("--claude-bin", default="claude", help=HELP["claude --claude-bin"])
+        p.add_argument("--out", default="runs", help=HELP["claude --out"])
+
+    def cost_cap_option(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--max-cost-usd",
+            type=float,
+            metavar="USD",
+            help=HELP["cost_cap --max-cost-usd"],
+        )
 
     def memory_option(p: argparse.ArgumentParser) -> None:
         # Only on commands that run the agent; the judge and the proposer never see it.
@@ -1067,7 +1168,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=[],
             type=_memory_file,
             metavar="FILE",
-            help="write this file as CLAUDE.md in every agent run, in both arms (repeatable, joined in order)",
+            help=HELP["memory --memory"],
         )
 
     def tool_options(p: argparse.ArgumentParser) -> None:
@@ -1076,12 +1177,12 @@ def build_parser() -> argparse.ArgumentParser:
             nargs="*",
             default=[],
             choices=DEFAULT_BLOCKED_TOOLS,
-            help="unblock and grant tools that are blocked by default",
+            help=HELP["tool --allow-tools"],
         )
         p.add_argument(
             "--no-sandbox",
             action="store_true",
-            help="let allowed Bash, Write and Edit reach the network and write outside the run's directory",
+            help=HELP["tool --no-sandbox"],
         )
 
     def split_option(p: argparse.ArgumentParser) -> None:
@@ -1089,13 +1190,13 @@ def build_parser() -> argparse.ArgumentParser:
             "--split",
             choices=("dev", "test", "all"),
             default="dev",
-            help="which prompts or cases to run: dev (default), the held-back test set, or all",
+            help=HELP["split --split"],
         )
 
     def run_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("skill")
         split_option(p)
-        p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+        p.add_argument("-n", type=int, default=3, help=HELP["run -n"])
         claude_options(p)
         memory_option(p)
         p.add_argument(
@@ -1103,150 +1204,148 @@ def build_parser() -> argparse.ArgumentParser:
             action="append",
             default=[],
             metavar="DIR",
-            help="install another skill next to this one, in both arms (repeatable)",
+            help=HELP["run --neighbour"],
         )
         tool_options(p)
+        cost_cap_option(p)
 
-    p = sub.add_parser("triggers", help="measure when the skill fires")
+    p = sub.add_parser("triggers", help=HELP["triggers"])
     run_options(p)
     p.set_defaults(func=cmd_triggers)
 
-    p = sub.add_parser("optimize", help="search for a better description on the dev prompts, check it once on test")
+    p = sub.add_parser("optimize", help=HELP["optimize"])
     p.add_argument("skill")
-    p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+    p.add_argument("-n", type=int, default=3, help=HELP["optimize -n"])
     claude_options(p)
     memory_option(p)
-    p.add_argument("--max-cost-usd", type=float, required=True, help="total spending cap, the final test run included")
-    p.add_argument("--iterations", type=int, default=5, help="most candidates to propose (default: 5)")
-    p.add_argument(
-        "--patience", type=int, default=2, help="stop after this many measured candidates without a gain (default: 2)"
-    )
-    p.add_argument("--proposer-model", help="model that writes candidates (default: --model)")
-    p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
+    p.add_argument("--max-cost-usd", type=float, required=True, help=HELP["optimize --max-cost-usd"])
+    p.add_argument("--iterations", type=int, default=5, help=HELP["optimize --iterations"])
+    p.add_argument("--patience", type=int, default=2, help=HELP["optimize --patience"])
+    p.add_argument("--proposer-model", help=HELP["optimize --proposer-model"])
+    p.add_argument("--seed", type=int, default=0, help=HELP["optimize --seed"])
     p.add_argument(
         "--neighbour",
         action="append",
         default=[],
         metavar="DIR",
-        help="install another skill next to this one (repeatable)",
+        help=HELP["optimize --neighbour"],
     )
     p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_optimize)
 
-    p = sub.add_parser("compare", help="run outcome cases with and without the skill")
+    p = sub.add_parser("compare", help=HELP["compare"])
     run_options(p)
     arms = p.add_mutually_exclusive_group()
-    arms.add_argument("--no-baseline", action="store_true", help="run only the arm with the skill")
+    arms.add_argument("--no-baseline", action="store_true", help=HELP["compare --no-baseline"])
     arms.add_argument(
         "--baseline",
         metavar="DIR",
-        help="compare against another version of the same skill instead of no skill",
+        help=HELP["compare --baseline"],
     )
-    p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
+    p.add_argument("--seed", type=int, default=0, help=HELP["compare --seed"])
     p.set_defaults(func=cmd_compare)
 
-    p = sub.add_parser("obey", help="measure whether each file of an agent configuration is followed")
-    p.add_argument("suite", help="directory with cases/<name>/outcome.yaml, each naming the artifact it tests")
-    p.add_argument(
-        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
-    )
+    p = sub.add_parser("obey", help=HELP["obey"])
+    p.add_argument("suite", help=HELP["obey suite"])
+    p.add_argument("--config", required=True, metavar="DIR", help=HELP["obey --config"])
     split_option(p)
-    p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
+    p.add_argument("-n", type=int, default=3, help=HELP["obey -n"])
     claude_options(p)
     tool_options(p)
-    p.add_argument("--seed", type=int, default=0, help="bootstrap seed (default: 0)")
+    cost_cap_option(p)
+    p.add_argument("--seed", type=int, default=0, help=HELP["obey --seed"])
     p.set_defaults(func=cmd_obey)
 
-    p = sub.add_parser("power", help="say what difference the cases of a suite could show, without running anything")
-    p.add_argument("suite", help="directory with cases/<name>/outcome.yaml, each naming the artifact it tests")
+    p = sub.add_parser("power", help=HELP["power"])
+    p.add_argument("suite", help=HELP["power suite"])
     split_option(p)
-    p.add_argument("-n", type=int, default=3, help="runs per case in each arm (default: 3)")
+    p.add_argument("-n", type=int, default=3, help=HELP["power -n"])
     p.add_argument(
         "--baseline",
         type=float,
         default=0.5,
         metavar="RATE",
-        help="pass rate expected without the file, from 0 to under 1 (default: 0.5, the noisiest)",
+        help=HELP["power --baseline"],
     )
-    p.add_argument("--gain", type=float, metavar="RATE", help="also say how many cases a gain of this size needs")
+    p.add_argument("--gain", type=float, metavar="RATE", help=HELP["power --gain"])
     p.set_defaults(func=cmd_power)
 
-    p = sub.add_parser("route", help="measure which subagent is called and which rule is loaded")
-    p.add_argument("suite", help="directory with routing.yaml, and files/ for a project the prompts work on")
-    p.add_argument(
-        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
-    )
-    p.add_argument("-n", type=int, default=3, help="runs per prompt (default: 3)")
+    p = sub.add_parser("route", help=HELP["route"])
+    p.add_argument("suite", help=HELP["route suite"])
+    p.add_argument("--config", required=True, metavar="DIR", help=HELP["route --config"])
+    p.add_argument("-n", type=int, default=3, help=HELP["route -n"])
     claude_options(p)
     tool_options(p)
+    cost_cap_option(p)
     p.set_defaults(func=cmd_route)
 
-    p = sub.add_parser("regrade", help="grade the answers of a compare report again, without running the agent")
-    p.add_argument("report", help="compare.json written by compare or regrade")
-    p.add_argument("skill", help="the skill directory whose current checks and judges grade the answers")
+    p = sub.add_parser("regrade", help=HELP["regrade"])
+    p.add_argument("report", help=HELP["regrade report"])
+    p.add_argument(
+        "skill",
+        metavar="checks",
+        help=HELP["regrade skill"],
+    )
     claude_options(p)
     p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_regrade)
 
-    p = sub.add_parser("diff", help="compare two reports of the same command")
+    p = sub.add_parser("diff", help=HELP["diff"])
     p.add_argument("old")
     p.add_argument("new")
     p.set_defaults(func=cmd_diff)
 
-    p = sub.add_parser("report", help="turn stored reports into a JUnit file and a page, and fail on a failed check")
+    p = sub.add_parser("report", help=HELP["report"])
     p.add_argument(
         "paths",
         nargs="*",
-        help="report files, run directories, or a directory of runs such as runs/; none with --config lists its items",
+        help=HELP["report paths"],
     )
-    p.add_argument("--junit", metavar="FILE", help="write JUnit XML, the format CI servers read")
-    p.add_argument("--html", metavar="FILE", help="write one self-contained page")
+    p.add_argument("--junit", metavar="FILE", help=HELP["report --junit"])
+    p.add_argument("--html", metavar="FILE", help=HELP["report --html"])
     p.add_argument(
         "--min-rate",
         type=float,
         default=DEFAULT_MIN_RATE,
         metavar="X",
-        help="share of runs a triggers or route prompt must get right to pass (default: 0.5)",
+        help=HELP["report --min-rate"],
     )
-    p.add_argument("--latest", action="store_true", help="keep only the newest report of each command and subject")
+    p.add_argument("--latest", action="store_true", help=HELP["report --latest"])
     p.add_argument(
         "--config",
         metavar="DIR",
-        help="the configuration the reports measured: lists every item of it, measured or not, with its lint result",
+        help=HELP["report --config"],
     )
-    p.add_argument("--min-score", type=float, metavar="N", help="fail when a measured item scores under N (0 to 100)")
+    p.add_argument("--min-score", type=float, metavar="N", help=HELP["report --min-score"])
     p.add_argument(
         "--baseline",
         action="append",
         default=[],
         metavar="PATH",
-        help="reports of an earlier run, a file or a directory: shows what changed per item and fails when an "
-        "item that was `keep` is now `improve` or `remove` (repeatable)",
+        help=HELP["report --baseline"],
     )
     p.set_defaults(func=cmd_report)
 
-    p = sub.add_parser("draft", help="write a first suite for a configuration, one item at a time")
-    p.add_argument("suite", help="directory the cases and routing.yaml are written to; existing files are kept")
-    p.add_argument(
-        "--config", required=True, metavar="DIR", help="a project root, or a directory shaped like ~/.claude"
-    )
+    p = sub.add_parser("draft", help=HELP["draft"])
+    p.add_argument("suite", help=HELP["draft suite"])
+    p.add_argument("--config", required=True, metavar="DIR", help=HELP["draft --config"])
     p.add_argument(
         "--artifact",
         action="append",
         default=[],
         metavar="PATH",
-        help="draft only for this item, such as CLAUDE.md or .claude/rules/git.md; repeat for more",
+        help=HELP["draft --artifact"],
     )
     p.add_argument("--cases", type=int, default=DEFAULT_CASES, help=f"cases per item (default: {DEFAULT_CASES})")
     # The drafter makes one call per item and writes no report, so it takes no --jobs and no --out.
-    p.add_argument("--model", help="model alias or id passed to claude")
-    p.add_argument("--timeout", type=float, default=300.0, help="seconds per item (default: 300)")
-    p.add_argument("--max-budget-usd", type=float, help="spending cap per claude run")
-    p.add_argument("--claude-bin", default="claude", help="the claude CLI to run (default: claude)")
+    p.add_argument("--model", help=HELP["draft --model"])
+    p.add_argument("--timeout", type=float, default=300.0, help=HELP["draft --timeout"])
+    p.add_argument("--max-budget-usd", type=float, help=HELP["draft --max-budget-usd"])
+    p.add_argument("--claude-bin", default="claude", help=HELP["draft --claude-bin"])
     p.set_defaults(func=cmd_draft, allow_tools=[])
 
-    p = sub.add_parser("calibrate", help="measure how often the rubric judge agrees with human grades")
-    p.add_argument("labels", help="YAML list of {rubric, answer, human: pass|fail}")
+    p = sub.add_parser("calibrate", help=HELP["calibrate"])
+    p.add_argument("labels", help=HELP["calibrate labels"])
     claude_options(p)
     p.add_argument("--allow-tools", nargs="*", default=[], choices=DEFAULT_BLOCKED_TOOLS, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_calibrate)
@@ -1261,12 +1360,20 @@ def main(argv: list[str] | None = None) -> int:
         if value < 1:
             print(f"error: {flag} must be at least 1", file=sys.stderr)
             return EXIT_USAGE
+    cap = getattr(args, "max_cost_usd", None)
+    if cap is not None and cap <= 0:
+        print("error: --max-cost-usd must be above 0", file=sys.stderr)
+        return EXIT_USAGE
     command: Callable[[argparse.Namespace], int] = args.func
     try:
         return command(args)
     except SpecError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
+    except CostCapError as exc:
+        # Runs were paid for and none of them is a result: there is no report to write.
+        print(f"error: {exc}; raise --max-cost-usd", file=sys.stderr)
+        return EXIT_INFRASTRUCTURE
 
 
 if __name__ == "__main__":

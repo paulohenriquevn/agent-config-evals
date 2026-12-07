@@ -203,8 +203,18 @@ def _case_problems(case: dict[str, Any], config: AgentConfig) -> list[str]:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "cases" / "candidate" / CASE_FILE
         path.parent.mkdir(parents=True)
-        path.write_text(yaml.safe_dump(case, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        problems += [f"{issue.field}: {issue.message}" for issue in validate_suite(Path(scratch), config)]
+        # Written only to be validated, and validation reads the values: not their order, not how they are escaped.
+        candidate = yaml.safe_dump(
+            case,
+            sort_keys=False,  # pragma: no mutate (validation does not read the order of the keys)
+            allow_unicode=True,  # pragma: no mutate (an escaped character loads back the same)
+        )
+        path.write_text(candidate, encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
+        issues = validate_suite(
+            Path(scratch),
+            config,  # pragma: no mutate (only asked whether it has the artifact, and it has every target)
+        )
+        problems += [f"{issue.field}: {issue.message}" for issue in issues]
     return problems
 
 
@@ -224,7 +234,10 @@ def _draft_cases(
             "known_good": entry.get("known_good"),
             "known_bad": entry.get("known_bad"),
         }
-        problems = _case_problems(case, config)
+        problems = _case_problems(
+            case,
+            config,  # pragma: no mutate (only asked whether it has the artifact, and it has every target)
+        )
         key = normalized_prompt(str(case["prompt"] or ""))
         if not problems and key in prompts:
             problems.append("prompt: the suite already has a case with this prompt")
@@ -234,9 +247,13 @@ def _draft_cases(
         prompts.add(key)
         directory = _case_dir(suite, target, name)
         directory.mkdir(parents=True)
-        (directory / CASE_FILE).write_text(
-            yaml.safe_dump(case, sort_keys=False, allow_unicode=True, width=100), encoding="utf-8"
+        written = yaml.safe_dump(
+            case,
+            sort_keys=False,  # pragma: no mutate (None keeps the order too, and a test holds the order)
+            allow_unicode=True,
+            width=100,
         )
+        (directory / CASE_FILE).write_text(written, encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
         draft.written.append((directory / CASE_FILE).relative_to(suite).as_posix())
 
 
@@ -247,7 +264,7 @@ def _load_routing(suite: Path) -> list[Any]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
     except yaml.YAMLError:
-        data = None
+        data = None  # pragma: no mutate (anything that is no list is refused below)
     if not isinstance(data, list):
         # Adding prompts would replace whatever the file holds, and a draft never replaces a file.
         raise DraftError(f"{path} is not a list of prompts; fix it or remove it")
@@ -276,15 +293,23 @@ def _draft_routing(suite: Path, target: Target, proposed: Any, config: AgentConf
         return
     merged = existing + entries
     with tempfile.TemporaryDirectory() as scratch:
-        (Path(scratch) / ROUTING_FILE).write_text(yaml.safe_dump(merged, sort_keys=False), encoding="utf-8")
+        candidate = yaml.safe_dump(
+            merged,
+            sort_keys=False,  # pragma: no mutate (None keeps the order too, and a test holds the order)
+        )
+        (Path(scratch) / ROUTING_FILE).write_text(candidate, encoding="utf-8")  # pragma: no mutate (ASCII only)
         issues = validate_routing(Path(scratch), config)
     if issues:
         draft.rejected.append(f"routing: {'; '.join(f'{issue.field}: {issue.message}' for issue in issues)}")
         return
     suite.mkdir(parents=True, exist_ok=True)
-    (suite / ROUTING_FILE).write_text(
-        yaml.safe_dump(merged, sort_keys=False, allow_unicode=True, width=100), encoding="utf-8"
+    written = yaml.safe_dump(
+        merged,
+        sort_keys=False,  # pragma: no mutate (None keeps the order too, and a test holds the order)
+        allow_unicode=True,
+        width=100,
     )
+    (suite / ROUTING_FILE).write_text(written, encoding="utf-8")  # pragma: no mutate (same on a UTF-8 host)
     draft.routing = len(entries)
 
 
@@ -338,7 +363,14 @@ def run_draft(
         except JudgeError as exc:
             draft.error = f"the reply is not a JSON object: {exc}"
             continue
-        _draft_cases(suite, target, data.get("cases"), config, prompts, draft)
+        _draft_cases(
+            suite,
+            target,
+            data.get("cases"),
+            config,  # pragma: no mutate (only asked whether it has the artifact, and it has every target)
+            prompts,
+            draft,
+        )
         if target.kind == "agent":
             _draft_routing(suite, target, data.get("routing"), config, draft)
         if not draft.drafted and not draft.rejected:
