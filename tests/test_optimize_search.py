@@ -313,6 +313,9 @@ def test_report_values(weak_skill: Skill, monkeypatch: pytest.MonkeyPatch) -> No
         "ci95_low": low,
         "ci95_high": high,
         "method": "",
+        # Two runs per prompt and 5 prompts: the exact test decides.
+        "test": "exact paired sign-flip over prompts",
+        "p_value": 0.125,
     }
     assert low != high
     assert data["test"]["original"]["correct"] == 2 and data["test"]["original"]["total"] == 10
@@ -357,14 +360,16 @@ OPTIMIZE_KEYS = {
     "candidates[].proposer_cost_usd", "candidates[].dev", "test", "test.original", "test.original.correct",
     "test.original.total", "test.original.report", "test.winner", "test.winner.correct", "test.winner.total",
     "test.winner.report", "test.difference", "test.difference.value", "test.difference.ci95_low",
-    "test.difference.ci95_high", "test.difference.method", "test.verdict",
+    "test.difference.ci95_high", "test.difference.method", "test.difference.test", "test.difference.p_value",
+    "test.verdict",
 }  # fmt: skip
 
 
 def test_optimize_report_keys(weak_skill: Skill) -> None:
     from .test_report_schema import key_paths
 
-    data = _search(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner()).to_dict()
+    # Three runs per prompt, so the verdict on the test set is the one of the interval.
+    data = _search(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner(), n=3).to_dict()
     # The nested trigger reports have their own contract in test_report_schema.
     nested = ("candidates[].dev.", "test.original.report.", "test.winner.report.")
     assert {k for k in key_paths(data) if not k.startswith(nested)} == OPTIMIZE_KEYS

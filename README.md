@@ -36,11 +36,12 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 
 - The verdict comes from a paired bootstrap over cases, and `helps` needs the whole 95% interval above zero. An inconclusive result exits with 3, never 0, so CI cannot read it as a pass.
 - The interval is checked against simulated experiments in the test suite. On 2026-12-06, with 3 to 20 cases of 3 runs each, it held the true difference in 95% to 99% of 300 experiments per design.
+- With one or two runs per case the interval is too narrow, so the verdict comes from an exact paired sign-flip test over the cases. It needs 6 cases that differ between the arms, or more, to say anything.
 - When `obey` judges several files in one run, a verdict has to survive Holm's adjustment across them, so one false verdict stays about as unlikely with ten files as with one.
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,020 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,091 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -279,7 +280,7 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `agent-config-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
-`obey` writes its own report format, and `diff` and `regrade` do not read it yet. It runs `--split test` cases but does not count how often you have looked at them.
+`obey` writes its own report format. `diff` reads it, and `regrade` does not yet. It runs `--split test` cases but does not count how often you have looked at them.
 
 ### How many cases a verdict needs
 
@@ -295,7 +296,7 @@ agent-config-evals power examples/git-conventions/suite --gain 0.3
 assumed: without the file the agent passes 50% of the runs, and a gain counts as shown when 80% of the experiments would end in a verdict
 ```
 
-`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 30% or more. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
+`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 31% or more. The gain is rounded up to whole percent. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
 
 The estimate assumes runs that differ only by chance. Cases that differ a lot from each other need more, and after a run `obey` and `compare` say so from what they saw. An unclear verdict comes with a line like this one, and with `cases_needed` under `difference` in the report:
 
@@ -305,9 +306,17 @@ The estimate assumes runs that differ only by chance. Cases that differ a lot fr
 
 On 2026-12-06, five files of a real configuration were measured with Haiku on 2 or 3 drafted cases each. All five ended in `no clear difference`, and the estimates asked for 5 to 27 cases depending on the file.
 
-Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises.
+Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites. It takes each artifact on its own, except for the fewest cases a verdict needs, which grow with the artifacts of the suite as described below.
 
-`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one. When the adjustment takes a verdict back, `obey` says so under the artifact and gives no number of cases: the estimate is for one comparison.
+#### One or two runs per case
+
+The bootstrap resamples the runs inside each case. With one run there is nothing to resample, and the interval over a few cases comes out too narrow. In simulations with no effect at all (2026-12-06, 1,000 experiments per design), the interval gave a verdict to 11.6% of the suites of 6 cases with 1 run and to 7.4% of the suites of 10. An `obey` over 10 files ended with a verdict somewhere, after Holm's adjustment, in 20% to 25% of 400 runs.
+
+So when a case has fewer than 3 runs in an arm, `compare` and `obey` take the verdict and the p-value from an exact paired sign-flip test over the differences of the cases, and say so under the result. The same experiments then gave a verdict in 0.0% to 2.9% of the suites, and in none of the runs over 10 files. The test cannot go under 5% with fewer than 6 cases that differ between the arms, whatever they show, and with several files Holm's adjustment asks for more: 7 with two or three files, 8 with four or five. It also finds less: with 10 cases of 1 run, a true gain of 30 points ended in a verdict in about 1 experiment of 10 (10.9% of 1,000, with pass rates without the file from 20% to 70%). The interval is still printed, and `difference.test` in the report names what decided. `optimize` judges its final check on the test prompts the same way. With 3 runs or more nothing changed.
+
+The finding came from applying these statistics to the per-cell results that SWE-Skills-Bench publishes (arXiv 2603.15401; Claude Code with Haiku 4.5, 98 skills, 10 requirements each, one run per arm). The exact test marks 4 skills at 5%, the same ones the paper stars, and none after Holm. The interval alone gave a verdict to 8, and 3 kept it after Holm.
+
+`obey` judges every file of the suite in one run. With one file, the verdict is what the interval says, or the exact test when a case has fewer than 3 runs. With more, a `helps` or `hurts` stands only when its p-value, after Holm's adjustment across the files, is 5% or less. The report keeps `p_value` and `p_value_holm` under `difference`, and the interval it prints is the unadjusted one. When the adjustment takes a verdict back, `obey` says so under the artifact and gives no number of cases: the estimate is for one comparison.
 
 ### Which subagent is called, which rule is loaded
 
@@ -369,7 +378,7 @@ It also reports files that sit in the configuration without taking effect:
 - A rule whose frontmatter is not valid YAML. Without a `paths` key the rule loads in every session and the frontmatter is ignored, which is a warning. With a `paths` key the rule did not load at all, which is an error.
 - With `--repo <dir>`, a rule whose `paths` match no file in that project. The matching follows the globs in the Claude Code documentation (`**`, `*`, `?`, `{a,b}`) and was not compared with its matcher case by case, so this is a warning.
 - A subagent without `name` or `description`, two subagents with the same name, and two whose descriptions are similar enough to compete for the same prompts.
-- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory is an error, because reports name it by one and the configuration by the other. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
+- The same three problems in a skill, plus a description over 1024 characters and a `SKILL.md` whose frontmatter Claude Code reads and a strict YAML parser rejects. A skill whose name is not the one of its directory gets a warning: Claude Code accepts both names, and a report can show the skill under either. Only `.claude/skills/<name>/SKILL.md` is read as a skill.
 
 The first two rest on what Claude Code 2.1.325 did on 2026-12-05, in 3 and 5 runs. The second differs from its documentation, which says a rule with invalid frontmatter always loads. The exit code is 1 on an error, and on a warning with `--strict`.
 
@@ -481,6 +490,8 @@ preference     status-code: win rate 0% -> 100%  (+100%)
 ```
 
 `diff` says first what changed in the setup (skill, evals, model, CLI), so a moved number is never read without its cause. Run the same evals after a model or Claude Code update to see whether a skill still earns its place.
+
+It reads the reports of `obey` and `route` too. For `obey` it prints, for each file, the obedience, the rate without it, the difference, the verdict and the cases that moved. For `route` it prints precision and recall, then each subagent or file with the prompts whose rate moved. The setup lines are the configuration, the suite, the model, the CLI and the allowed tools.
 
 ## Reports for a pipeline and for people
 

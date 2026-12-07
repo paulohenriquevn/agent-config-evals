@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agent_config_evals.cli import main
+from agent_config_evals.cli import main, print_optimize
 from agent_config_evals.optimize import ProposerError, run_optimize, with_description
 from agent_config_evals.spec import Skill, TriggerCase, load_skill, read_frontmatter
 from agent_config_evals.stream import RunRecord
@@ -79,18 +79,48 @@ def weak_skill(skill_dir: Path) -> Skill:
 
 def test_optimizer_keeps_a_better_description_and_checks_it_once_on_test(weak_skill: Skill) -> None:
     runner, proposer = KeywordRunner(), ScriptedProposer(reply(GOOD, "name the zebra status codes"))
-    result = _optimize(weak_skill, proposer, runner)
+    # Three runs per prompt: with fewer, the verdict on the test set is from the exact test and needs six prompts.
+    result = _optimize(weak_skill, proposer, runner, n=3)
 
     assert result.winner.description == GOOD
     assert [c.parent for c in result.candidates] == [None, 0]
     assert result.candidates[1].hypothesis == "name the zebra status codes"
-    assert (result.candidates[0].dev_correct, result.candidates[1].dev_correct) == (2, 6)
+    assert (result.candidates[0].dev_correct, result.candidates[1].dev_correct) == (3, 9)
     assert result.stop_reason == "dev all correct"
     assert result.verdict == "helps"
     test_prompts = {t.prompt for t in TEST}
     first_test_call = next(i for i, (p, _) in enumerate(runner.calls) if p in test_prompts)
     assert all(p in test_prompts for p, _ in runner.calls[first_test_call:])  # the test set runs last
     assert {d for p, d in runner.calls if p in test_prompts} == {WEAK, GOOD}  # once for each description
+
+
+def test_with_two_runs_per_prompt_the_test_set_is_judged_by_the_exact_test(
+    weak_skill: Skill, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _optimize(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner(), n=2)
+    print_optimize(result)
+
+    interval, judged = result.interval(), result.judged()
+    assert interval is not None and judged is not None
+    # The winner is right in every run where the original was wrong, and the prompts are too few to say so.
+    assert (interval[1] > 0, result.pairs < 6, result.exact_test) == (True, True, True)
+    assert result.verdict == "no clear difference"
+    difference = result.to_dict()["test"]["difference"]
+    assert (difference["test"], difference["p_value"]) == ("exact paired sign-flip over prompts", judged[1])
+    assert (
+        f"  fewer than 3 runs per prompt: the verdict is from an exact sign-flip test over {result.pairs} "
+        f"prompt(s), p = {judged[1]:.4f}; the interval is too narrow to judge by"
+    ) in capsys.readouterr().out.splitlines()
+
+
+def test_with_three_runs_per_prompt_the_test_set_is_judged_by_the_interval(
+    weak_skill: Skill, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = _optimize(weak_skill, ScriptedProposer(reply(GOOD)), KeywordRunner(), n=3)
+    print_optimize(result)
+
+    assert (result.exact_test, result.to_dict()["test"]["difference"]["test"]) == (False, "bootstrap interval")
+    assert "exact sign-flip" not in capsys.readouterr().out
 
 
 def test_the_proposer_never_sees_the_test_set(weak_skill: Skill) -> None:

@@ -149,16 +149,16 @@ def test_triggers_on_the_test_split_warns_on_the_second_look(work: Path, capsys:
 def test_compare_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = work / "runs"
     code, stdout, stderr = run(
-        capsys, "compare", str(work / "demo"), "-n", "2", "--claude-bin", FAKE, "--out", str(out), "--seed", "3"
+        capsys, "compare", str(work / "demo"), "-n", "3", "--claude-bin", FAKE, "--out", str(out), "--seed", "3"
     )
     path, data = report(out, "compare")
     assert (code, stderr) == (0, "")
     assert stdout.splitlines() == [
-        "  with_skill     pass 100% (2/2)  finished 100% (2/2)  pass^2 100%  errors 0  tokens in/out 10/5  1.1s",
-        "  without_skill  pass 0% (0/2)  finished 0% (0/2)  pass^2 0%  errors 0  tokens in/out 10/5  1.1s",
+        "  with_skill     pass 100% (3/3)  finished 100% (3/3)  pass^3 100%  errors 0  tokens in/out 10/5  1.1s",
+        "  without_skill  pass 0% (0/3)  finished 0% (0/3)  pass^3 0%  errors 0  tokens in/out 10/5  1.1s",
         "difference +100%  95% interval [+100%, +100%]  verdict: helps",
-        "  preference example: with skill won 2, lost 0, tied 0  win rate 100%",
-        "cost $0.1200",
+        "  preference example: with skill won 3, lost 0, tied 0  win rate 100%",
+        "cost $0.1800",
         f"report: {path}",
     ]
     meta = data["meta"]
@@ -194,7 +194,7 @@ def test_compare_without_baseline(work: Path, capsys: pytest.CaptureFixture[str]
 
 def test_regrade_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = work / "runs"
-    run(capsys, "compare", str(work / "demo"), "-n", "2", "--claude-bin", FAKE, "--out", str(out))
+    run(capsys, "compare", str(work / "demo"), "-n", "3", "--claude-bin", FAKE, "--out", str(out))
     source, _ = report(out, "compare")
     code, stdout, stderr = run(
         capsys, "regrade", str(source), str(work / "demo"), "--claude-bin", FAKE, "--out", str(out), "--model", "opus"
@@ -203,7 +203,7 @@ def test_regrade_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert (code, stderr) == (0, "")
     lines = stdout.splitlines()
     assert lines[-3:] == [
-        "cost $0.0800",
+        "cost $0.1200",
         f"answers reused from {source}; the cost above is the judges only",
         f"report: {path}",
     ]
@@ -212,11 +212,11 @@ def test_regrade_end_to_end(work: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert meta["agent_config_evals_version"] == __version__
     assert meta["created_at"].endswith("+00:00")
     assert meta["regrade_of"]["report"] == str(source.resolve())
-    assert meta["regrade_of"]["agent_cost_usd"] == pytest.approx(0.04)
+    assert meta["regrade_of"]["agent_cost_usd"] == pytest.approx(0.06)
     # A regrade of a regrade keeps the agent cost of the first run.
     code, _, _ = run(capsys, "regrade", str(path), str(work / "demo"), "--claude-bin", FAKE, "--out", str(work / "r2"))
     _, again = report(work / "r2", "regrade", "compare")
-    assert again["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(0.04)
+    assert again["meta"]["regrade_of"]["agent_cost_usd"] == pytest.approx(0.06)
 
 
 def test_regrade_refuses_other_reports(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -543,12 +543,12 @@ def test_memory_is_installed_as_claude_md_in_both_arms_but_not_for_the_judge(
     first.write_text("Use the demo skill for every request.\n")
     second.write_text("Answer in English.\n")
     out = work / "runs"
-    argv = ["compare", str(work / "demo"), "-n", "1", "--claude-bin", FAKE, "--out", str(out)]
+    argv = ["compare", str(work / "demo"), "-n", "3", "--claude-bin", FAKE, "--out", str(out)]
     code, _, stderr = run(capsys, *argv, "--memory", str(first), "--memory", str(second))
     assert (code, stderr) == (0, "")
     agent_calls = [c for c in calls(work) if "Give me the demo code." in c["argv"][1]]
     judge_calls = [c for c in calls(work) if c not in agent_calls]
-    assert len(agent_calls) == 2  # with and without the skill
+    assert len(agent_calls) == 6  # three runs with the skill and three without
     assert all("CLAUDE.md" in c["files"] for c in agent_calls)
     assert judge_calls and not any("CLAUDE.md" in c["files"] for c in judge_calls)
     _, data = report(out, "compare")

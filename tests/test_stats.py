@@ -6,15 +6,19 @@ import random
 import pytest
 
 from agent_config_evals.stats import (
+    case_units,
     cases_needed,
     cohen_kappa,
     detectable_difference,
     holm,
+    min_exact_cases,
     paired_bootstrap,
     paired_bootstrap_diff_ci,
+    paired_judgement,
     pass_at_k,
     pass_hat_k,
     percentile_interval,
+    sign_flip_p_value,
     two_sided_p_value,
     verdict,
     wilson_interval,
@@ -164,6 +168,104 @@ def test_cases_that_cancel_out_show_no_difference_and_ask_for_no_cases() -> None
 
     assert observed == 0.0
     assert cases_needed(cases) is None
+
+
+# --- few runs per case: an exact test in place of the interval
+
+
+@pytest.mark.parametrize(
+    ("units", "expected"),
+    [
+        ([1] * 10, 2 / 1024),
+        ([1, 1, 1], 0.25),
+        ([-2] * 6, 2 / 64),
+        ([1, -1], 1.0),
+        ([0, 0, 0], 1.0),
+        # A case with no difference cannot be flipped into one, so it does not make the result rarer.
+        ([1] * 6 + [0], 2 / 64),
+        # 3 and 1 against: every flip gives a sum as far from zero as 2.
+        ([3, -1], 1.0),
+        ([3, 1, 1], 0.25),
+        # Thirty cases are counted, not sampled.
+        ([1] * 30, 2 / 2**30),
+        ([1, -1] * 15, 1.0),
+    ],
+)
+def test_the_sign_flip_p_value_counts_the_flips_as_far_from_zero_as_the_data(units: list[int], expected: float) -> None:
+    assert sign_flip_p_value(units) == expected
+
+
+def test_the_sign_flip_p_value_is_what_listing_every_flip_gives() -> None:
+    rng = random.Random(0)
+    for _ in range(300):
+        units = [rng.randint(-3, 3) for _ in range(rng.randint(1, 10))]
+        observed = abs(sum(units))
+        as_far = sum(
+            abs(sum(unit if signs >> index & 1 else -unit for index, unit in enumerate(units))) >= observed
+            for signs in range(2 ** len(units))
+        )
+        assert sign_flip_p_value(units) == as_far / 2 ** len(units), units
+
+
+def test_the_differences_of_the_cases_become_whole_numbers_over_a_shared_denominator() -> None:
+    cases = [([True, True, False], [False]), ([True], [True, False]), ([False, False], [True, True])]
+
+    # Sixths: 2/3 - 0, 1 - 1/2, 0 - 1.
+    assert case_units(cases) == [4, 3, -6]
+
+
+@pytest.mark.parametrize(("family", "cases"), [(1, 6), (2, 7), (3, 7), (4, 8), (10, 9)])
+def test_the_fewest_cases_for_a_verdict_grow_with_the_comparisons_read_together(family: int, cases: int) -> None:
+    assert min_exact_cases(family) == cases
+    assert family * 2 / 2**cases <= 0.05 < family * 2 / 2 ** (cases - 1)
+
+
+def test_the_sign_flip_p_value_needs_a_case() -> None:
+    with pytest.raises(ValueError, match="at least one case"):
+        sign_flip_p_value([])
+
+
+def judged(cases: list[tuple[list[bool], list[bool]]]) -> tuple[str, float]:
+    observed, replicates = paired_bootstrap(cases, seed=0, iterations=2000)
+    return paired_judgement(cases, observed, replicates)
+
+
+@pytest.mark.parametrize("runs", [1, 2])
+def test_with_one_or_two_runs_per_case_the_verdict_is_from_the_exact_test(runs: int) -> None:
+    # Every case passes with the file and fails without it: the interval is [1, 1] with any number of cases.
+    def perfect(cases: int) -> list[tuple[list[bool], list[bool]]]:
+        return [([True] * runs, [False] * runs)] * cases
+
+    assert judged(perfect(5)) == ("no clear difference", 2 / 32)
+    assert judged(perfect(6)) == ("helps", 2 / 64)
+    assert judged([(without, with_it) for with_it, without in perfect(6)]) == ("hurts", 2 / 64)
+
+
+def test_with_three_runs_per_case_the_verdict_is_from_the_interval() -> None:
+    cases = [([True] * 3, [False] * 3)] * 3
+
+    assert judged(cases) == ("helps", 1 / 2000)
+
+
+def test_one_case_with_fewer_than_three_runs_is_enough_for_the_exact_test() -> None:
+    cases = [([True] * 3, [False] * 3)] * 2 + [([True, True], [False] * 3)]
+
+    assert judged(cases) == ("no clear difference", 0.25)
+
+
+def test_one_run_per_case_with_no_effect_rarely_gets_a_verdict() -> None:
+    # The interval alone gave a verdict to 11.6% of 1,000 such experiments with 6 cases (#90).
+    rng = random.Random(0)
+    verdicts = 0
+    for experiment in range(300):
+        cases = []
+        for _ in range(6):
+            base = rng.uniform(0.2, 0.7)
+            cases.append(([rng.random() < base], [rng.random() < base]))
+        observed, replicates = paired_bootstrap(cases, seed=experiment, iterations=400)
+        verdicts += paired_judgement(cases, observed, replicates)[0] != "no clear difference"
+
+    assert verdicts / 300 <= 0.05
 
 
 # --- several comparisons at once ---------------------------------------------------------------------

@@ -90,7 +90,117 @@ def test_diff_error_messages() -> None:
     assert str(exc.value) == "cannot compare a 'triggers' report with a 'compare' report"
     with pytest.raises(DiffError) as exc:
         diff_reports({"meta": {"command": "calibrate"}}, {"meta": {"command": "calibrate"}})
-    assert str(exc.value) == "diff supports triggers and compare reports, not 'calibrate'"
+    assert str(exc.value) == "diff supports triggers, compare, obey and route reports, not 'calibrate'"
+
+
+def obeyed(artifact: str, with_rate: float, without_rate: float, verdict: str, cases: dict[str, float]) -> dict:
+    return {
+        "artifact": artifact,
+        "obedience": with_rate,
+        "with_artifact": {"cases": {name: {"pass_at_1": rate} for name, rate in cases.items()}},
+        "without_artifact": {"operational_pass_rate": without_rate},
+        "difference": {"value": with_rate - without_rate},
+        "verdict": verdict,
+    }
+
+
+def test_obey_diff_lines() -> None:
+    old = {
+        "meta": {"command": "obey", "config_sha256": "aaa", "suite_sha256": "s", "allow_tools": []},
+        "verdict": "no clear difference",
+        "artifacts": [
+            obeyed("CLAUDE.md", 0.5, 0.25, "no clear difference", {"branch": 0.0, "commit": 1.0}),
+            obeyed(".claude/rules/old.md", 1.0, 1.0, "no clear difference", {}),
+            obeyed(".claude/rules/same.md", 1.0, 0.0, "helps", {"one": 1.0}),
+        ],
+    }
+    new = {
+        "meta": {"command": "obey", "config_sha256": "bbb", "suite_sha256": "s", "allow_tools": ["Bash"]},
+        "verdict": "helps",
+        "artifacts": [
+            obeyed("CLAUDE.md", 1.0, 0.25, "helps", {"branch": 1.0, "commit": 1.0, "push": 1.0}),
+            obeyed(".claude/rules/same.md", 1.0, 0.0, "helps", {"one": 1.0}),
+            obeyed(".claude/rules/new.md", 0.0, 0.5, "hurts", {}),
+        ],
+    }
+
+    assert diff_reports(old, new) == [
+        "setup  config_sha256: aaa -> bbb",
+        "setup  allow_tools: [] -> ['Bash']",
+        "verdict        no clear difference -> helps",
+        "CLAUDE.md",
+        "  obeyed         50% -> 100%  (+50%)",
+        "  without it     25% -> 25%",
+        "  difference     +25% -> +75%",
+        "  verdict        no clear difference -> helps",
+        "  branch: 0% -> 100%",
+        "  push: n/a -> 100%",
+        ".claude/rules/same.md",
+        "  obeyed         100% -> 100%",
+        "  without it     0% -> 0%",
+        "  difference     +100% -> +100%",
+        "  verdict        helps -> helps",
+        "new artifact   .claude/rules/new.md  obeyed 0%, verdict hurts",
+        "not in the new report  .claude/rules/old.md",
+    ]
+
+
+def test_obey_diff_of_reports_with_nothing_in_them() -> None:
+    report = {"meta": {"command": "obey"}}
+
+    assert diff_reports(report, report) == [
+        "setup  unchanged (same configuration, suite, model and CLI)",
+        "verdict        None -> None",
+    ]
+
+
+def routed(kind: str, target: str, prompt: str, rate: float | None) -> dict:
+    return {"kind": kind, "target": target, "prompt": prompt, "rate": rate}
+
+
+def test_route_diff_lines() -> None:
+    long_prompt = "p" * 80
+    old = {
+        "meta": {"command": "route", "suite_sha256": "one"},
+        "precision": 1.0,
+        "recall": 0.5,
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 1.0, "recall": 0.5},
+            {"kind": "rule", "target": "aws.md", "precision": 1.0, "recall": 1.0},
+        ],
+        "prompts": [
+            routed("agent", "helper", long_prompt, 0.0),
+            routed("agent", "helper", "stable", 1.0),
+            routed("rule", "aws.md", "stable", 1.0),
+        ],
+    }
+    new = {
+        "meta": {"command": "route", "suite_sha256": "two"},
+        "precision": 0.75,
+        "recall": 1.0,
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 0.5, "recall": 1.0},
+            {"kind": "rule", "target": "aws.md", "precision": 1.0, "recall": 1.0},
+            {"kind": "agent", "target": "writer", "precision": None, "recall": 0.0},
+        ],
+        "prompts": [
+            routed("agent", "helper", long_prompt, 1.0),
+            routed("agent", "helper", "stable", 1.0),
+            routed("rule", "aws.md", "stable", 1.0),
+            routed("agent", "writer", "draft the notes", 0.0),
+        ],
+    }
+
+    assert diff_reports(old, new) == [
+        "setup  suite_sha256: one -> two",
+        "precision  100% -> 75%  (-25%)",
+        "recall     50% -> 100%  (+50%)",
+        "agent helper  precision 100% -> 50%  (-50%)  recall 50% -> 100%  (+50%)",
+        f"  rate 0% -> 100%  {'p' * 70}",
+        "rule aws.md  precision 100% -> 100%  recall 100% -> 100%",
+        "agent writer  precision n/a -> n/a  recall n/a -> 0%",
+        "  new prompt  draft the notes",
+    ]
 
 
 @pytest.fixture
@@ -147,3 +257,82 @@ def test_diff_shows_a_changed_memory_between_neighbours_and_n() -> None:
         "setup  memory_sha256: None -> abc",
         "setup  n: 3 -> 2",
     ]
+
+
+def test_obey_diff_says_which_cases_are_gone_and_how_the_rate_without_the_file_moved() -> None:
+    old = {
+        "meta": {"command": "obey"},
+        "artifacts": [obeyed("CLAUDE.md", 1.0, 0.5, "helps", {"kept": 1.0, "gone": 1.0})],
+    }
+    new = {"meta": {"command": "obey"}, "artifacts": [obeyed("CLAUDE.md", 1.0, 0.25, "helps", {"kept": 1.0})]}
+
+    assert diff_reports(old, new)[2:] == [
+        "CLAUDE.md",
+        "  obeyed         100% -> 100%",
+        "  without it     50% -> 25%  (-25%)",
+        "  difference     +50% -> +75%",
+        "  verdict        helps -> helps",
+        "  gone: not in the new report",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "was", "now"),
+    [
+        ("n", 1, 3),
+        ("split", "dev", "test"),
+        ("sandbox", True, False),
+        ("suite_sha256", "a", "b"),
+        ("claude_cli", "1", "2"),
+    ],
+)
+def test_the_setup_of_a_run_on_a_configuration_includes_how_it_was_run(key: str, was: object, now: object) -> None:
+    old, new = {"meta": {"command": "route", key: was}}, {"meta": {"command": "route", key: now}}
+
+    assert diff_reports(old, new)[0] == f"setup  {key}: {was} -> {now}"
+
+
+def test_route_diff_says_what_is_gone_and_what_changed_sides() -> None:
+    def expecting(expected: bool, rate: float) -> dict:
+        return routed("agent", "helper", "review this", rate) | {"expected": expected}
+
+    old = {
+        "meta": {"command": "route"},
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0},
+            {"kind": "agent", "target": "retired", "precision": 1.0, "recall": 1.0},
+        ],
+        "prompts": [
+            expecting(True, 1.0),
+            routed("agent", "helper", "dropped prompt", 1.0),
+            routed("agent", "retired", "old prompt", 1.0),
+        ],
+    }
+    new = {
+        "meta": {"command": "route"},
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 0.0, "recall": None},
+            {"kind": "rule", "target": "helper", "precision": 1.0, "recall": 1.0},
+        ],
+        "prompts": [expecting(False, 1.0), routed("rule", "helper", "dropped prompt", 0.5)],
+    }
+
+    assert diff_reports(old, new)[3:] == [
+        "agent helper  precision 100% -> 0%  (-100%)  recall 100% -> n/a",
+        "  now should not reach it  rate 100% -> 100%  review this",
+        "  not in the new report  dropped prompt",
+        "rule helper  precision n/a -> 100%  recall n/a -> 100%",
+        # The same words aimed at a rule are another prompt.
+        "  new prompt  dropped prompt",
+        "not in the new report  agent retired",
+    ]
+
+
+def test_a_prompt_asked_twice_of_a_target_is_not_a_new_prompt() -> None:
+    report = {
+        "meta": {"command": "route"},
+        "targets": [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}],
+        "prompts": [routed("agent", "helper", "review this", 1.0)] * 2,
+    }
+
+    assert diff_reports(report, report)[3:] == ["agent helper  precision 100% -> 100%  recall 100% -> 100%"]
