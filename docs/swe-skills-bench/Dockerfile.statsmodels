@@ -1,0 +1,14 @@
+# Our layer over the benchmark's python base: the setup command and the pinned
+# statsmodels clone of the statsmodels-regression skill, owned by an unprivileged user.
+FROM ssb-python:local
+RUN pip install statsmodels pandas --break-system-packages
+RUN useradd -m -s /bin/bash dev && mkdir -p /workspace && chown dev:dev /workspace
+USER dev
+RUN git init -q /workspace/statsmodels \
+    && cd /workspace/statsmodels \
+    && git remote add origin https://github.com/statsmodels/statsmodels \
+    && git fetch -q --depth 1 origin 899f4a4553ed28350319cb5100b4569fcf67babc \
+    && git switch -q --detach FETCH_HEAD \
+    && find . -type d -name .claude -prune -print -exec rm -rf {} +
+WORKDIR /workspace
+CMD ["/bin/bash"]

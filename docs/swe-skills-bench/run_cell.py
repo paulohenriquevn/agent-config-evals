@@ -103,6 +103,8 @@ def run_cell(args: argparse.Namespace, batch: str, mode: str) -> dict[str, objec
     if created.returncode != 0:
         raise RuntimeError(created.stderr.decode()[-500:])
     container = created.stdout.decode().strip()
+    repo = f"/workspace/{args.repo_name or skill}"
+    agent_dir = repo if args.agent_in_repo else "/workspace"
     cell: dict[str, object] = {"skill": skill, "batch": batch, "mode": mode, "model": args.model}
     try:
         docker("start", container)
@@ -119,7 +121,7 @@ def run_cell(args: argparse.Namespace, batch: str, mode: str) -> dict[str, objec
         )
         started = time.monotonic()
         try:
-            agent = docker("exec", "-u", "dev", "-w", "/workspace", "--env-file", args.key_file,
+            agent = docker("exec", "-u", "dev", "-w", agent_dir, "--env-file", args.key_file,
                            container, "bash", "-c", command, timeout=args.agent_timeout)
             cell["agent_exit"] = agent.returncode
         except subprocess.TimeoutExpired:
@@ -146,7 +148,6 @@ def run_cell(args: argparse.Namespace, batch: str, mode: str) -> dict[str, objec
                       f"cat /home/dev/.claude/projects/*/*.jsonl 2>/dev/null | grep -c -e '.claude/skills/{skill}' -e '\"name\":\"Skill\"'")
         cell["skill_lines_in_transcript"] = seen.stdout.decode().strip()
 
-        repo = f"/workspace/{skill}"
         diff = docker("exec", "-u", "dev", "-w", repo, container, "sh", "-c",
                       "git add -A -N . >/dev/null 2>&1; git status --short; git diff --stat | tail -n 3")
         (out / "changes.txt").write_text(diff.stdout.decode(errors="replace"))
@@ -193,6 +194,8 @@ def main() -> int:
     parser.add_argument("--total-budget", type=float, default=10.0)
     parser.add_argument("--agent-timeout", type=int, default=2400)
     parser.add_argument("--test-timeout", type=int, default=900)
+    parser.add_argument("--repo-name", help="directory of the clone under /workspace; the skill id when absent")
+    parser.add_argument("--agent-in-repo", action="store_true", help="start the agent inside the clone, as the benchmark does")
     args = parser.parse_args()
 
     ledger = pathlib.Path(args.ledger)
