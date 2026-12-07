@@ -257,3 +257,82 @@ def test_diff_shows_a_changed_memory_between_neighbours_and_n() -> None:
         "setup  memory_sha256: None -> abc",
         "setup  n: 3 -> 2",
     ]
+
+
+def test_obey_diff_says_which_cases_are_gone_and_how_the_rate_without_the_file_moved() -> None:
+    old = {
+        "meta": {"command": "obey"},
+        "artifacts": [obeyed("CLAUDE.md", 1.0, 0.5, "helps", {"kept": 1.0, "gone": 1.0})],
+    }
+    new = {"meta": {"command": "obey"}, "artifacts": [obeyed("CLAUDE.md", 1.0, 0.25, "helps", {"kept": 1.0})]}
+
+    assert diff_reports(old, new)[2:] == [
+        "CLAUDE.md",
+        "  obeyed         100% -> 100%",
+        "  without it     50% -> 25%  (-25%)",
+        "  difference     +50% -> +75%",
+        "  verdict        helps -> helps",
+        "  gone: not in the new report",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "was", "now"),
+    [
+        ("n", 1, 3),
+        ("split", "dev", "test"),
+        ("sandbox", True, False),
+        ("suite_sha256", "a", "b"),
+        ("claude_cli", "1", "2"),
+    ],
+)
+def test_the_setup_of_a_run_on_a_configuration_includes_how_it_was_run(key: str, was: object, now: object) -> None:
+    old, new = {"meta": {"command": "route", key: was}}, {"meta": {"command": "route", key: now}}
+
+    assert diff_reports(old, new)[0] == f"setup  {key}: {was} -> {now}"
+
+
+def test_route_diff_says_what_is_gone_and_what_changed_sides() -> None:
+    def expecting(expected: bool, rate: float) -> dict:
+        return routed("agent", "helper", "review this", rate) | {"expected": expected}
+
+    old = {
+        "meta": {"command": "route"},
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0},
+            {"kind": "agent", "target": "retired", "precision": 1.0, "recall": 1.0},
+        ],
+        "prompts": [
+            expecting(True, 1.0),
+            routed("agent", "helper", "dropped prompt", 1.0),
+            routed("agent", "retired", "old prompt", 1.0),
+        ],
+    }
+    new = {
+        "meta": {"command": "route"},
+        "targets": [
+            {"kind": "agent", "target": "helper", "precision": 0.0, "recall": None},
+            {"kind": "rule", "target": "helper", "precision": 1.0, "recall": 1.0},
+        ],
+        "prompts": [expecting(False, 1.0), routed("rule", "helper", "dropped prompt", 0.5)],
+    }
+
+    assert diff_reports(old, new)[3:] == [
+        "agent helper  precision 100% -> 0%  (-100%)  recall 100% -> n/a",
+        "  now should not reach it  rate 100% -> 100%  review this",
+        "  not in the new report  dropped prompt",
+        "rule helper  precision n/a -> 100%  recall n/a -> 100%",
+        # The same words aimed at a rule are another prompt.
+        "  new prompt  dropped prompt",
+        "not in the new report  agent retired",
+    ]
+
+
+def test_a_prompt_asked_twice_of_a_target_is_not_a_new_prompt() -> None:
+    report = {
+        "meta": {"command": "route"},
+        "targets": [{"kind": "agent", "target": "helper", "precision": 1.0, "recall": 1.0}],
+        "prompts": [routed("agent", "helper", "review this", 1.0)] * 2,
+    }
+
+    assert diff_reports(report, report)[3:] == ["agent helper  precision 100% -> 100%  recall 100% -> 100%"]

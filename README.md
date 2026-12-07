@@ -41,7 +41,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,061 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,091 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -280,7 +280,7 @@ Read the two numbers together. A file obeyed in 3 of 3 runs whose baseline also 
 
 `agent-config-evals validate <suite> --config <dir>` checks the suite without a run: an artifact that is not in the configuration, an unknown check, or a `files/` directory that carries a `CLAUDE.md` of its own, which would survive in the arm meant to run without it.
 
-`obey` writes its own report format, and `diff` and `regrade` do not read it yet. It runs `--split test` cases but does not count how often you have looked at them.
+`obey` writes its own report format. `diff` reads it, and `regrade` does not yet. It runs `--split test` cases but does not count how often you have looked at them.
 
 ### How many cases a verdict needs
 
@@ -296,7 +296,7 @@ agent-config-evals power examples/git-conventions/suite --gain 0.3
 assumed: without the file the agent passes 50% of the runs, and a gain counts as shown when 80% of the experiments would end in a verdict
 ```
 
-`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 30% or more. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
+`--baseline` is the pass rate you expect without the file. The default of 0.5 is the noisiest. A behaviour the agent never shows without the file needs fewer cases: with `--baseline 0`, 10 cases of 3 runs show a gain of 31% or more. The gain is rounded up to whole percent. `-n` is the runs per case, and `--gain` asks how many cases a gain of that size needs.
 
 The estimate assumes runs that differ only by chance. Cases that differ a lot from each other need more, and after a run `obey` and `compare` say so from what they saw. An unclear verdict comes with a line like this one, and with `cases_needed` under `difference` in the report:
 
@@ -306,13 +306,13 @@ The estimate assumes runs that differ only by chance. Cases that differ a lot fr
 
 On 2026-12-06, five files of a real configuration were measured with Haiku on 2 or 3 drafted cases each. All five ended in `no clear difference`, and the estimates asked for 5 to 27 cases depending on the file.
 
-Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites.
+Both numbers are approximations. In the simulations that checked them on 2026-12-06 (six designs, 3 to 30 cases, 1 or 3 runs), a gain of the size `power` names ended in a verdict in 78% to 92% of 300 experiments, against the 80% it promises. That check judged every design by the interval. With one or two runs the verdict comes from the exact test below, and `power` works its numbers out for that test, by simulating suites. It takes each artifact on its own, except for the fewest cases a verdict needs, which grow with the artifacts of the suite as described below.
 
 #### One or two runs per case
 
 The bootstrap resamples the runs inside each case. With one run there is nothing to resample, and the interval over a few cases comes out too narrow. In simulations with no effect at all (2026-12-06, 1,000 experiments per design), the interval gave a verdict to 11.6% of the suites of 6 cases with 1 run and to 7.4% of the suites of 10. An `obey` over 10 files ended with a verdict somewhere, after Holm's adjustment, in 20% to 25% of 400 runs.
 
-So when a case has fewer than 3 runs in an arm, `compare` and `obey` take the verdict and the p-value from an exact paired sign-flip test over the differences of the cases, and say so under the result. The same experiments then gave a verdict in 0.0% to 2.9% of the suites, and in none of the runs over 10 files. The test cannot go under 5% with fewer than 6 cases that differ between the arms, whatever they show, and with several files Holm's adjustment asks for more. It also finds less: with 10 cases of 1 run, a true gain of 30 points ended in a verdict in 11% of the experiments. The interval is still printed, and `difference.test` in the report names what decided. `optimize` judges its final check on the test prompts the same way. With 3 runs or more nothing changed.
+So when a case has fewer than 3 runs in an arm, `compare` and `obey` take the verdict and the p-value from an exact paired sign-flip test over the differences of the cases, and say so under the result. The same experiments then gave a verdict in 0.0% to 2.9% of the suites, and in none of the runs over 10 files. The test cannot go under 5% with fewer than 6 cases that differ between the arms, whatever they show, and with several files Holm's adjustment asks for more: 7 with two or three files, 8 with four or five. It also finds less: with 10 cases of 1 run, a true gain of 30 points ended in a verdict in about 1 experiment of 10 (10.9% of 1,000, with pass rates without the file from 20% to 70%). The interval is still printed, and `difference.test` in the report names what decided. `optimize` judges its final check on the test prompts the same way. With 3 runs or more nothing changed.
 
 The finding came from applying these statistics to the per-cell results that SWE-Skills-Bench publishes (arXiv 2603.15401; Claude Code with Haiku 4.5, 98 skills, 10 requirements each, one run per arm). The exact test marks 4 skills at 5%, the same ones the paper stars, and none after Holm. The interval alone gave a verdict to 8, and 3 kept it after Holm.
 

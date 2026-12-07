@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -82,12 +83,12 @@ from .stats import (
     ALPHA,
     EXACT_SEARCH_LIMIT,
     EXACT_UNDER,
-    MIN_EXACT_CASES,
     POWER,
     cases_for,
     detectable_difference,
     exact_cases_for,
     exact_detectable_difference,
+    min_exact_cases,
 )
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
@@ -410,7 +411,8 @@ def exact_test_line(pairs: int, p_value: float, unit: str = "case") -> str:
     """Where the verdict came from when it is not the interval printed above it."""
     return (
         f"fewer than {EXACT_UNDER} runs per {unit}: the verdict is from an exact sign-flip test over "
-        f"{pairs} {unit}(s), p = {p_value:.4f}; the interval is too narrow to judge by"
+        f"{pairs} {unit}(s), p {'under 0.0001' if p_value < 0.00005 else f'= {p_value:.4f}'}; "
+        "the interval is too narrow to judge by"
     )
 
 
@@ -583,24 +585,44 @@ def cmd_obey(args: argparse.Namespace) -> int:
 HINT_RUNS, HINT_BASELINE, HINT_GAIN = 3, 0.5, 0.3
 
 
+def percent_up(share: float) -> int:
+    """A share as whole percent, rounded up: 30.08% is 31, so it is never printed as the 30% it does not reach."""
+    # 0.07 * 100 is a hair over 7 in binary, and it is 7.
+    return math.ceil(share * 100 - 1e-9)
+
+
 def power_lines(cases: Sequence[OutcomeCase], runs: int, baseline: float, gain: float | None = None) -> list[str]:
     """What `obey` could show about each artifact with these cases, before any run is paid for."""
     counts = Counter(case.artifact for case in cases if case.artifact is not None)
     lines = []
     exact = runs < EXACT_UNDER
-    smallest_for = exact_detectable_difference if exact else detectable_difference
+    # `obey` reads the p-values of its artifacts together, and Holm's adjustment raises the fewest cases with them.
+    floor = min_exact_cases(len(counts)) if exact else 0
     for artifact, count in counts.items():
-        smallest = smallest_for(count, runs, baseline)
-        shows = "too few to show any gain" if smallest is None else f"shows a gain of {smallest:.0%} or more"
-        lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
+        if count < floor:
+            smallest = None
+        else:
+            smallest = (exact_detectable_difference if exact else detectable_difference)(count, runs, baseline)
+        asks = None
         if gain is not None and (smallest is None or smallest > gain):
             needed = exact_cases_for(gain, runs, baseline) if exact else cases_for(gain, runs, baseline)
-            wanted = f"more than {EXACT_SEARCH_LIMIT}" if needed is None else f"about {needed}"
-            lines.append(f"    a gain of {gain:.0%} needs {wanted} cases")
+            if needed is None:
+                asks = f"more than {EXACT_SEARCH_LIMIT}"
+            elif max(needed, floor) > count:
+                asks = f"about {max(needed, floor)}"
+            else:
+                # The two estimates are worked out apart and can disagree by a case: the cases it has are enough.
+                smallest = gain
+        shows = "too few to show any gain" if smallest is None else f"shows a gain of {percent_up(smallest)}% or more"
+        lines.append(f"  {artifact}  {count} case(s) x {runs} run(s): {shows}")
+        if asks is not None and gain is not None:
+            lines.append(f"    a gain of {gain:.0%} needs {asks} cases")
     if exact:
+        together = f", with the {len(counts)} artifacts of this suite judged together" if len(counts) > 1 else ""
         lines.append(
             f"with fewer than {EXACT_UNDER} runs per case the verdict is from an exact test, which needs "
-            f"{MIN_EXACT_CASES} cases that differ between the arms, or more; the gains above are for that test"
+            f"{floor} cases that differ between the arms, or more{together}; the gains above are for that test"
+            + (", each artifact on its own" if together else "")
         )
     lines.append(
         f"assumed: without the file the agent passes {baseline:.0%} of the runs, and a gain counts as shown "
@@ -613,9 +635,13 @@ def cmd_power(args: argparse.Namespace) -> int:
     if not 0 <= args.baseline < 1:
         print("error: --baseline must be from 0 to under 1", file=sys.stderr)
         return EXIT_USAGE
-    if args.gain is not None and not 0 < args.gain <= 1 - args.baseline:
+    room = 1 - args.baseline
+    # 1 - 0.9 is a hair under 0.1 in binary, and a gain up to 100% is a fair question.
+    if args.gain is not None and not 0 < args.gain <= room + 1e-9:
         print(f"error: --gain must be above 0 and leave room over the baseline of {args.baseline}", file=sys.stderr)
         return EXIT_USAGE
+    if args.gain is not None:
+        args.gain = min(args.gain, room)
     suite = Path(args.suite)
     if _print_issues(validate_suite(suite, None)):
         return EXIT_INVALID

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_config_evals.cli import main, power_lines
+from agent_config_evals.cli import main, percent_up, power_lines
 from agent_config_evals.spec import Check, OutcomeCase
 from agent_config_evals.stats import (
     cases_for,
@@ -33,7 +33,7 @@ def cases(**counts: int) -> list[OutcomeCase]:
 
 def test_each_artifact_gets_the_gain_its_cases_can_show() -> None:
     assert power_lines(cases(a=10, b=1, c=3), runs=3, baseline=0.4) == [
-        "  a.md  10 case(s) x 3 run(s): shows a gain of 41% or more",
+        "  a.md  10 case(s) x 3 run(s): shows a gain of 42% or more",
         "  b.md  1 case(s) x 3 run(s): too few to show any gain",
         "  c.md  3 case(s) x 3 run(s): shows a gain of 60% or more",
         ASSUMED.format(baseline="40%"),
@@ -59,16 +59,48 @@ def test_with_one_or_two_runs_fewer_than_six_cases_show_nothing(runs: int) -> No
 
 
 def test_with_one_run_the_gain_shown_is_the_one_of_the_exact_test() -> None:
-    lines = power_lines(cases(a=6, b=20), runs=1, baseline=0.0, gain=0.1)
+    lines = power_lines(cases(a=6), runs=1, baseline=0.0, gain=0.1)
 
     # The interval would have promised 69% with 6 cases, where the exact test finds it in 1 experiment of 10.
     assert lines == [
         "  a.md  6 case(s) x 1 run(s): shows a gain of 97% or more",
         "    a gain of 10% needs about 78 cases",
-        "  b.md  20 case(s) x 1 run(s): shows a gain of 37% or more",
-        "    a gain of 10% needs about 78 cases",
         FEW_RUNS,
         ASSUMED.format(baseline="0%"),
+    ]
+
+
+def test_with_one_run_several_artifacts_need_the_cases_their_adjustment_asks_for() -> None:
+    lines = power_lines(cases(a=6, b=6, c=7), runs=1, baseline=0.0, gain=1.0)
+
+    # `obey` gives no verdict to three files of 6 perfect cases: 3 * 2/64 is over 5%.
+    assert lines == [
+        "  a.md  6 case(s) x 1 run(s): too few to show any gain",
+        "    a gain of 100% needs about 7 cases",
+        "  b.md  6 case(s) x 1 run(s): too few to show any gain",
+        "    a gain of 100% needs about 7 cases",
+        "  c.md  7 case(s) x 1 run(s): shows a gain of 89% or more",
+        (
+            "with fewer than 3 runs per case the verdict is from an exact test, which needs 7 cases that differ "
+            "between the arms, or more, with the 3 artifacts of this suite judged together; "
+            "the gains above are for that test, each artifact on its own"
+        ),
+        ASSUMED.format(baseline="0%"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("count", "runs", "gain", "shown", "needed"), [(25, 1, 0.3, "31%", 26), (75, 3, 0.05, "6%", 83)]
+)
+def test_a_gain_a_hair_over_the_one_asked_for_is_not_printed_as_that_one(
+    count: int, runs: int, gain: float, shown: str, needed: int
+) -> None:
+    lines = power_lines(cases(a=count), runs=runs, baseline=0.0, gain=gain)
+
+    # 30.08% and 5.5% used to print as "30%" and "5%", over a line asking for more cases to show that same gain.
+    assert lines[:2] == [
+        f"  a.md  {count} case(s) x {runs} run(s): shows a gain of {shown} or more",
+        f"    a gain of {gain:.0%} needs about {needed} cases",
     ]
 
 
@@ -78,6 +110,35 @@ def test_the_power_of_the_exact_test_is_what_simulated_suites_show() -> None:
     assert exact_test_power(20, 2, 0.45, 0.0) <= 0.05
     assert exact_test_power(5, 2, 0.0, 1.0) == 0.0
     assert exact_test_power(6, 1, 0.0, 1.0) == 1.0
+
+
+def test_a_file_that_makes_the_agent_worse_is_never_counted_as_helping() -> None:
+    # Ten cases that all pass without the file and fail with it: far from zero, on the wrong side.
+    assert exact_test_power(10, 1, 1.0, -1.0) == 0.0
+
+
+def test_six_cases_from_a_baseline_of_half_cannot_show_any_gain_with_one_run() -> None:
+    # Six cases pass the floor, and with half the runs passing without the file they rarely all differ.
+    assert exact_detectable_difference(6, 1, 0.5) is None
+    assert power_lines(cases(a=6), runs=1, baseline=0.5)[0] == "  a.md  6 case(s) x 1 run(s): too few to show any gain"
+
+
+def test_power_never_asks_for_cases_the_artifact_has() -> None:
+    # The gain shown and the cases needed are estimated apart, and at 45 cases they disagreed by one.
+    lines = power_lines(cases(a=45), runs=1, baseline=0.2, gain=0.3)
+
+    assert lines[0] == "  a.md  45 case(s) x 1 run(s): shows a gain of 30% or more"
+    assert not any("a gain of 30% needs" in line for line in lines)
+
+
+def test_a_gain_that_fills_the_room_over_the_baseline_is_accepted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    suite = suite_at(tmp_path / "suite", a="dev")
+
+    code = main(["power", str(suite), "--baseline", "0.9", "--gain", "0.1"])
+
+    assert (code, capsys.readouterr().err) == (0, "")
 
 
 def test_the_gain_the_exact_test_shows_reaches_the_power_asked_for() -> None:
@@ -128,7 +189,7 @@ def test_a_gain_asked_for_is_answered_only_where_the_cases_fall_short() -> None:
     lines = power_lines(cases(a=40, b=1, c=3), runs=3, baseline=0.5, gain=0.3)
 
     assert lines == [
-        "  a.md  40 case(s) x 3 run(s): shows a gain of 22% or more",
+        "  a.md  40 case(s) x 3 run(s): shows a gain of 23% or more",
         "  b.md  1 case(s) x 3 run(s): too few to show any gain",
         "    a gain of 30% needs about 20 cases",
         "  c.md  3 case(s) x 3 run(s): too few to show any gain",
@@ -244,3 +305,8 @@ def test_power_names_the_problems_of_a_suite_it_cannot_read(tmp_path: Path, caps
 
     out, err = capsys.readouterr()
     assert "problem(s)" in err and out
+
+
+@pytest.mark.parametrize(("share", "percent"), [(0.3008, 31), (0.07, 7), (0.3, 30), (1.0, 100), (0.0549, 6)])
+def test_a_share_is_rounded_up_to_whole_percent(share: float, percent: int) -> None:
+    assert percent_up(share) == percent

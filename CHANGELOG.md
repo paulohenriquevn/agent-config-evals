@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. The format foll
 
 - With one or two runs per case, `compare`, `obey` and `optimize` gave `helps` and `hurts` with no effect behind them more often than the 5% they state: in simulations an `obey` over 10 files ended with a false verdict in 20% to 25% of the runs. The verdict and the p-value now come from an exact paired sign-flip test over the cases when a case has fewer than 3 runs, which needs 6 cases that differ between the arms, or more. A report of `-n 1` or `-n 2` can lose a verdict it had. `difference.test` names what decided, and `power` works out, for the exact test, the gain the cases can show and the cases a gain needs. Runs with `-n 3` or more are judged as before. (#90)
 - `lint --config` reports a skill named differently from its directory as a warning. In 0.10.0 it was an error, and Claude Code accepts that layout. (#92)
+- `power` rounds the gain it shows up to whole percent. A gain of 5.5% was printed as "5%" over a line asking for more cases to show a gain of 5%. (#95)
+- `power` accepts a gain that takes the pass rate to 100%, such as `--baseline 0.9 --gain 0.1`. It was refused as leaving no room over the baseline. (#94)
 
 ## [0.10.0] - 2026-12-06
 

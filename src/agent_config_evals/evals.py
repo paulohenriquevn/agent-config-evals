@@ -19,11 +19,11 @@ from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
 from .stats import (
     ALPHA,
     CONFIDENCE,
-    MIN_EXACT_CASES,
     Paired,
     cases_needed,
     cohen_kappa,
     holm,
+    min_exact_cases,
     needs_exact_test,
     paired_bootstrap,
     paired_judgement,
@@ -310,6 +310,8 @@ class CompareReport:
     case_fingerprints: dict[str, dict[str, str | None]] = field(default_factory=dict)
     # Set when this comparison is one of several read together: its p-value after Holm's adjustment.
     p_value_holm: float | None = None
+    # How many comparisons were read together, this one included.
+    family: int = 1
     # The last bootstrap and the runs it was drawn from: a report is asked for its interval many times.
     _drawn: tuple[Any, tuple[float, list[float]]] | None = field(default=None, repr=False, compare=False)
 
@@ -340,7 +342,7 @@ class CompareReport:
     def _judged(self) -> tuple[str, float] | None:
         """(verdict, p-value) of this comparison read alone; None when there is nothing to compare."""
         drawn = self._bootstrap()
-        return None if drawn is None else paired_judgement(self.paired(), drawn[0], drawn[1], self.seed)
+        return None if drawn is None else paired_judgement(self.paired(), drawn[0], drawn[1])
 
     @property
     def exact_test(self) -> bool:
@@ -379,7 +381,7 @@ class CompareReport:
         if needed is None:
             return None
         # The sign-flip test cannot go under 5% with fewer cases than this, whatever they show.
-        return max(needed, len(cases) + 1, MIN_EXACT_CASES if self.exact_test else 0)
+        return max(needed, len(cases) + 1, min_exact_cases(self.family) if self.exact_test else 0)
 
     @property
     def records(self) -> list[RunRecord]:
@@ -765,6 +767,7 @@ def run_obey(
         adjusted = holm([compared.p_value() or 1.0 for compared in report.artifacts])
         for compared, p_value in zip(report.artifacts, adjusted, strict=True):
             compared.p_value_holm = p_value
+            compared.family = len(report.artifacts)
     return report
 
 
