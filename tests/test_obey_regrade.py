@@ -101,6 +101,10 @@ def test_a_suite_the_answers_were_not_written_for_is_refused(
             ".claude/rules/b.md: the report lacks one of its two arms",
         ),
         (
+            lambda source: source["artifacts"][0]["without_artifact"].pop("runs"),
+            ".claude/rules/a.md: the report has an arm with no runs",
+        ),
+        (
             # A truncated file: both arms are there and neither has a run to grade.
             lambda source: [source["artifacts"][0][arm].pop("runs") for arm in ("with_artifact", "without_artifact")],
             ".claude/rules/a.md: the report has an arm with no runs",

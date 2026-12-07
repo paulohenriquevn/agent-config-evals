@@ -19,9 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      # Surviving mutants at the last full run (2026-12-05, Python 3.14, mutmut 3.10.0): 175 that change only
-      # text and 29 equivalent ones. A run above it means a change left code that no test checks; see the README.
-      MAX_SURVIVORS: "204"
+      # Surviving mutants at the last full run (2026-12-07, Python 3.14, mutmut 3.10.0): 72, one of which got a
+      # test afterwards. The 71 left change text only. A run above it means a change left code that no test
+      # checks; see the README.
+      MAX_SURVIVORS: "71"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

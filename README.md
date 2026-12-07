@@ -41,7 +41,7 @@ Four skills tied at 100%: the model already did those tasks without them. The sa
 - The pairwise judge sees both answers blind and judges every pair twice with the positions swapped; a win that flips with the order is a tie.
 - `validate` tests each check against answers you already know are right or wrong, with no model call, so a check that can never fail is caught before you pay for a run.
 - A held-out test split, with a count of how often you have looked at it, keeps tuning honest.
-- The tool checks itself: 1,148 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 97.2% of 7,314 deliberate bugs.
+- The tool checks itself: 1,210 tests on Python 3.11 and 3.14, and mutation testing in which the tests caught 99.4% of 12,535 deliberate bugs.
 
 Status: pre-1.0. The commands below work and are tested; the file format may still change.
 
@@ -630,19 +630,21 @@ CI runs the same checks on every pull request to `develop` and `main`, the tests
 Line coverage says a test ran the code; mutation testing says whether a test would notice the code being wrong. [mutmut](https://github.com/boxed/mutmut) makes thousands of small changes to `src/` (`==` to `!=`, a number off by one, an argument dropped) and runs the tests against each one. A change no test fails on is a survivor.
 
 ```sh
-uv run mutmut run --max-children 4     # 36 minutes on the machine of the last full run
+uv run mutmut run --max-children 8     # 25 minutes on the machine of the last full run
 uv run mutmut results                  # survivors only
 uv run mutmut show <name>              # the diff of one survivor
 ```
 
-The last full run, on 2026-12-05 with Python 3.14 and mutmut 3.10.0, made 7,314 mutants: the tests killed 7,098, 12 timed out, and 204 survived. Counting the timeouts as caught, that is 97.2%, or 97.6% leaving out the equivalent mutants below. Each survivor was read by hand:
+The last full run, on 2026-12-07 with Python 3.14 and mutmut 3.10.0, made 12,535 mutants: the tests killed 12,449, 14 timed out, and 72 survived. Counting the timeouts as caught, that is 99.4%. One survivor changed a condition and got a test after the run. The 71 left were read one by one:
 
-- 175 change only text: 137 of them the help lines and placeholders of the command-line parser, and the rest error and assert messages, the separator between names in a message, and the sentence that names the statistical method in a report. The tests check the messages people act on, not every word of every line.
-- 29 are equivalent and cannot change any result: 24 turn off `strict=True` in a `zip` whose lengths are already equal, and 5 swap a value for one that behaves the same here (`ensure_ascii=None` for `False`, `.0F` and `.1F` for `.0f` and `.1f`, the key separator of a JSON list with no keys, and a fallback string that no verdict matches).
+- 14 reword the message of an `assert` that guards a state the code never reaches.
+- 57 change other text: the wording or the case of a message, the separator between names in a list, a fallback label such as `n/a` or `none`, the letter case of a number format, the sentence that names the statistical method in a report, the 70 characters at which `diff` cuts a prompt, and the p-value at which the output switches to `under 0.0001`.
 
-No survivor changes a computed number, a branch, an exit code, a report key or what is passed to `claude`. Code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host) is marked `# pragma: no mutate` with the reason, one expression per line, so the marker never hides a mutant next to it.
+No survivor changes a verdict, a score, an exit code or what is passed to `claude`. The help texts live in `cli_help.py`, which is left out of mutation because a reworded line breaks nothing. 112 lines of code where a mutation cannot change the outcome (parallelism, a temporary directory prefix, the text encoding on a UTF-8 host, `strict=True` in a `zip` whose lengths are equal by construction) are marked `# pragma: no mutate` with the reason, one expression per line, so the marker hides as little as it can. A marker hides every mutant of its line, so a few of them also hide mutants that a test would catch.
 
-`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 204 mutants survive.
+The round before this one, on the same day and before the tests it led to, left 336 survivors, 180 of them in code: 114 now fail a test and 66 got a marker. Reading them found one bug (#103).
+
+`.github/workflows/mutation.yml` runs the full set every Monday and on demand, and fails when more than 71 mutants survive.
 
 ## Other tools
 
