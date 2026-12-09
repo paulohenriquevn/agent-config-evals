@@ -33,7 +33,7 @@ jobs:
             exit 1
           fi
       # No cache here: what gets published is built from the lockfile and nothing a cache could carry.
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - name: Check that the tag is the version of the package
