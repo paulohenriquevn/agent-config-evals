@@ -16,7 +16,7 @@ from .agent_config import AgentConfig
 from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
 from .receipt import dir_hash
 from .runner import ConfigRunner, Runner
-from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
+from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths, file_commands, uses_skill_dir
 from .stats import (
     ALPHA,
     CONFIDENCE,
@@ -339,6 +339,7 @@ class ArmResults:
                     "tools_used": r.run.tools_used,
                     "tool_calls": r.run.tool_calls,
                     "captured_files": r.run.captured_files,
+                    "file_command_results": r.run.file_command_results,
                     "model": r.run.model,
                     "cost_usd": r.run.cost_usd,
                     "num_turns": r.run.num_turns,
@@ -588,9 +589,15 @@ def _pairwise(
     return result
 
 
-def run_case(runner: Runner, case: OutcomeCase, skill: Skill | None) -> RunRecord:
-    """One agent run of a case. The runner is asked to read files back only when a check needs them."""
+def run_case(runner: Runner, case: OutcomeCase, skill: Skill | None, skill_dir: Path | None = None) -> RunRecord:
+    """One agent run of a case. The runner is asked to read files back or run graders only when a check needs it.
+
+    `skill_dir` is what a grader sees as {skill_dir}: the skill under test, whichever arm this run is.
+    """
     capture = capture_paths(case)
+    graders = file_commands(case, skill_dir)
+    if graders:
+        return runner(case.prompt, skill, case.files, capture, graders=graders)
     if capture:
         return runner(case.prompt, skill, case.files, capture)
     return runner(case.prompt, skill, case.files)
@@ -618,7 +625,9 @@ def run_compare(
         (
             case.name,
             [
-                lambda case=case, arm_skill=arm_skill: evaluate_case(case, run_case(runner, case, arm_skill), judge)
+                lambda case=case, arm_skill=arm_skill: evaluate_case(
+                    case, run_case(runner, case, arm_skill, skill.path), judge
+                )
                 for _, arm_skill in arms
                 for _ in range(n)
             ],
@@ -864,28 +873,30 @@ def run_obey(
     workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
     pair_judge: PairJudge | None = None,
     max_cost_usd: float | None = None,
+    suite_dir: Path | None = None,
 ) -> ObeyReport:
     """Run every case with the whole configuration and with the configuration minus the case's artifact.
 
     The first arm says how often the artifact is followed. The difference between the arms says whether
-    the behaviour depends on the artifact, or the agent does it anyway.
+    the behaviour depends on the artifact, or the agent does it anyway. A file_command grader sees `suite_dir`,
+    the suite the cases came from, as {skill_dir}.
     """
     for case in cases:
         if case.artifact is None:
             raise ValueError(f"case {case.name}: no artifact")
         if not config.has(case.artifact):
             raise ValueError(f"case {case.name}: artifact {case.artifact} is not in the configuration")
+        if suite_dir is None and any(c.type == "file_command" and uses_skill_dir(c.value) for c in case.checks):
+            raise ValueError(
+                f"case {case.name}: a file_command check uses {{skill_dir}}, and no suite directory was given"
+            )
     # Case by case, so that a run stopped by the cost cap leaves whole cases and not one arm without the other.
     units = [
         (
             case.name,
             [
                 lambda case=case, ablated=ablated: evaluate_case(
-                    case,
-                    runner.run_config(
-                        case.prompt, config, case.artifact if ablated else None, case.files, capture_paths(case)
-                    ),
-                    judge,
+                    case, _run_config_case(runner, config, case, ablated, suite_dir), judge
                 )
                 for ablated in (False, True)
                 for _ in range(n)
@@ -920,6 +931,16 @@ def run_obey(
         report.artifacts.append(compared)
     _judge_together(report)
     return report
+
+
+def _run_config_case(
+    runner: ConfigRunner, config: AgentConfig, case: OutcomeCase, ablated: bool, suite_dir: Path | None
+) -> RunRecord:
+    without = case.artifact if ablated else None
+    graders = file_commands(case, suite_dir)
+    if graders:
+        return runner.run_config(case.prompt, config, without, case.files, capture_paths(case), graders=graders)
+    return runner.run_config(case.prompt, config, without, case.files, capture_paths(case))
 
 
 def _judge_together(report: ObeyReport) -> None:
@@ -958,6 +979,7 @@ def _stored_run(run: dict[str, Any]) -> RunRecord:
         tools_used=list(run.get("tools_used") or []),
         tool_calls=list(run.get("tool_calls") or []),
         captured_files=dict(run.get("captured_files") or {}),
+        file_command_results=list(run.get("file_command_results") or []),
         model=run.get("model") or "",
         num_turns=run.get("num_turns") or 0,
         input_tokens=run.get("input_tokens") or 0,
@@ -1007,6 +1029,7 @@ def check_regradable(
             f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before version 0.9.0), "
             f"so checks on commands, tools and files cannot grade it; run {command} again"
         )
+    _check_graders_stored(arms, names, current, command)
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
@@ -1026,6 +1049,23 @@ def check_regradable(
         raise RegradeError(
             f"the agent saw a different prompt or files for: {', '.join(changed)}; run {command} again for these cases"
         )
+
+
+def _check_graders_stored(arms: list[Any], names: list[str], current: dict[str, OutcomeCase], command: str) -> None:
+    """A grader ran on the agent's files while they existed. A stored run without its result cannot be graded."""
+    for name in names:
+        graders = [c for c in current[name].checks if c.type == "file_command"]
+        runs = [run for arm in arms if arm for run in arm["runs"] if run["case"] == name]
+        for check in graders:
+            for run in runs:
+                if _stored_run(run).is_error:
+                    continue  # an errored run is a failure whatever its checks say
+                ran = {(r.get("path"), r.get("run")) for r in run.get("file_command_results") or []}
+                if (check.path, check.value) not in ran:
+                    raise RegradeError(
+                        f"{name}: the report stored no result for the file_command {check.value!r} on {check.path}; "
+                        f"a grader runs only while the run's working directory exists, so run {command} again"
+                    )
 
 
 def run_regrade(

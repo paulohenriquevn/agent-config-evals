@@ -614,6 +614,7 @@ def cmd_obey(args: argparse.Namespace) -> int:
         workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
         pair_judge=ClaudePairJudge(judge_runner),
         max_cost_usd=args.max_cost_usd,
+        suite_dir=suite.resolve(),
     )
     print_obey(report)
     data = report.to_dict()

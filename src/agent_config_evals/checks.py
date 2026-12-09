@@ -161,6 +161,8 @@ def run_check_passes(check: Check, run: RunRecord) -> bool:
         return check.value in run.tools_used
     if check.type == "not_tool":
         return check.value not in run.tools_used
+    if check.type == "file_command":
+        return file_command_check(check, run).passed is True
     if check.type in ("file_exists", "file_regex"):
         assert check.path is not None, "a workspace check always names its file"
         content = run.captured_files.get(check.path)
@@ -168,6 +170,21 @@ def run_check_passes(check: Check, run: RunRecord) -> bool:
             return content is not None
         return re.search(check.value, content, re.MULTILINE) is not None
     raise ValueError(f"{check.type!r} is not a check on the run")
+
+
+def file_command_check(check: Check, run: RunRecord) -> CheckResult:
+    """The verdict the runner stored for this grader on this file. Undecided when it stored none."""
+    for result in run.file_command_results:
+        if result.get("path") == check.path and result.get("run") == check.value:
+            passed = result.get("passed")
+            return CheckResult(check, passed if isinstance(passed, bool) else None, str(result.get("detail") or ""))
+    return CheckResult(check, None, "no grader result was recorded for this check")
+
+
+def _run_check(check: Check, run: RunRecord) -> CheckResult:
+    if check.type == "file_command":
+        return file_command_check(check, run)
+    return CheckResult(check, run_check_passes(check, run))
 
 
 def evaluate_check(check: Check, text: str, judge: Judge | None, reference: str | None = None) -> CheckResult:
@@ -191,9 +208,7 @@ def evaluate_case(case: OutcomeCase, run: RunRecord, judge: Judge | None) -> Cas
         case.name,
         run,
         [
-            CheckResult(c, run_check_passes(c, run))
-            if c.is_on_run
-            else evaluate_check(c, run.final_text, judge, case.reference)
+            _run_check(c, run) if c.is_on_run else evaluate_check(c, run.final_text, judge, case.reference)
             for c in case.checks
         ],
     )

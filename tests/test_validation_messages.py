@@ -24,7 +24,8 @@ from agent_config_evals.spec import (
 )
 
 CHECK_TYPES = (
-    "contains, not_contains, regex, not_regex, rubric, command, not_command, tool, not_tool, file_exists, file_regex"
+    "contains, not_contains, regex, not_regex, rubric, command, not_command, tool, not_tool, file_exists, file_regex, "
+    "file_command"
 )
 CASE_KEYS = "prompt, checks, preference, reference, known_good, known_bad, split"
 CASE = "evals/cases/example/outcome.yaml"

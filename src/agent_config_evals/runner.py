@@ -10,6 +10,7 @@ one arm installs all of it and the other leaves one artifact out.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .agent_config import AgentConfig
-from .spec import Skill
+from .spec import FileCommand, Skill
 from .stream import RunRecord, parse_stream
 
 # Tools that touch the machine outside the temporary directory, or the network.
@@ -28,16 +29,27 @@ DEFAULT_BLOCKED_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "W
 EXEC_TOOLS = ("Bash", "Write", "Edit", "NotebookEdit")
 # A captured file larger than this is cut; a check never needs more, and the report stores what was captured.
 CAPTURE_MAX_CHARS = 200_000
+# A file_command grader that runs longer than this fails its check.
+GRADER_TIMEOUT_S = 600.0
+# How much of the end of a grader's output a report keeps, so it shows why the check failed.
+GRADER_DETAIL_CHARS = 500
 
 
 class Runner(Protocol):
-    """Runs one prompt. `capture` names files to read back from the working directory after the run.
+    """Runs one prompt. `capture` names files to read back from the working directory after the run, and
+    `graders` the file_command checks to run on files there before it is deleted.
 
-    Callers pass `capture` only when a check needs a file, so a runner that never writes files can leave it out.
+    Callers pass `capture` and `graders` only when a check needs them, so a runner that never writes files can
+    leave them out.
     """
 
     def __call__(
-        self, prompt: str, skill: Skill | None, files: Path | None = None, capture: tuple[str, ...] = ()
+        self,
+        prompt: str,
+        skill: Skill | None,
+        files: Path | None = None,
+        capture: tuple[str, ...] = (),
+        graders: tuple[FileCommand, ...] = (),
     ) -> RunRecord: ...
 
 
@@ -51,6 +63,7 @@ class ConfigRunner(Protocol):
         without: str | None = None,
         files: Path | None = None,
         capture: tuple[str, ...] = (),
+        graders: tuple[FileCommand, ...] = (),
     ) -> RunRecord: ...
 
 
@@ -206,6 +219,70 @@ def capture_files(workdir: Path, paths: tuple[str, ...]) -> dict[str, str | None
     return captured
 
 
+def grader_argv(run: str, target: Path, workdir: Path, skill_dir: Path | None) -> list[str]:
+    """The argument list of a file_command: each placeholder replaced by a shell-quoted path, then split.
+
+    The command runs with no shell, so the quoting only keeps a path with spaces as one argument.
+    """
+    values = {"path": target, "workdir": workdir, "skill_dir": skill_dir}
+    quoted = {name: shlex.quote(str(value)) for name, value in values.items() if value is not None}
+    return shlex.split(run.format(**quoted))
+
+
+def _output_tail(proc_stdout: str | bytes | None, proc_stderr: str | bytes | None) -> str:
+    parts = [
+        part.decode("utf-8", errors="replace") if isinstance(part, bytes) else part
+        for part in (proc_stdout, proc_stderr)
+        if part
+    ]
+    return "".join(parts).strip()[-GRADER_DETAIL_CHARS:]
+
+
+def _run_file_command(workdir: Path, grader: FileCommand, timeout_s: float) -> dict[str, Any]:
+    root = workdir.resolve()
+    target = (root / grader.path).resolve()
+    result: dict[str, Any] = {"path": grader.path, "run": grader.run}
+    if not (target.is_file() and target.is_relative_to(root)):
+        # A missing deliverable is a failed check, never a skipped one.
+        detail = f"{grader.path} is not a file inside the working directory; the grader did not run"
+        return {**result, "passed": False, "detail": detail}
+    try:
+        proc = subprocess.run(
+            grader_argv(grader.run, target, root, grader.skill_dir),
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout_s,
+            check=False,  # the exit code is the verdict, read below
+        )
+    except subprocess.TimeoutExpired:
+        return {**result, "passed": False, "detail": f"the grader timed out after {timeout_s:g} s"}
+    except KeyError as exc:
+        # Only a caller that gives no skill_dir gets here; validation already refused any other name.
+        return {**result, "passed": None, "detail": f"the grader could not start: {{{exc.args[0]}}} has no value"}
+    except (OSError, ValueError) as exc:
+        # The case author's grader is missing or cannot be read as a command: no verdict on the agent's file.
+        return {**result, "passed": None, "detail": f"the grader could not start: {exc}"}
+    tail = _output_tail(proc.stdout, proc.stderr)
+    if proc.returncode != 0:
+        return {**result, "passed": False, "detail": f"exit code {proc.returncode}: {tail}"}
+    return {**result, "passed": True, "detail": tail}
+
+
+def run_file_commands(
+    workdir: Path, graders: tuple[FileCommand, ...], timeout_s: float | None = None
+) -> list[dict[str, Any]]:
+    """Run each grader on its file in `workdir`, as {"path", "run", "passed", "detail"}.
+
+    A grader passes on exit code 0. It comes from the case author and runs on the host, outside the Claude Code
+    sandbox, on a file the agent made. `passed` is None when the grader could not start at all.
+    """
+    limit = GRADER_TIMEOUT_S if timeout_s is None else timeout_s
+    return [_run_file_command(workdir, grader, limit) for grader in graders]
+
+
 class ClaudeRunner:
     """Runs one prompt per call in a throwaway directory."""
 
@@ -213,12 +290,17 @@ class ClaudeRunner:
         self.config = config or RunConfig()
 
     def __call__(
-        self, prompt: str, skill: Skill | None, files: Path | None = None, capture: tuple[str, ...] = ()
+        self,
+        prompt: str,
+        skill: Skill | None,
+        files: Path | None = None,
+        capture: tuple[str, ...] = (),
+        graders: tuple[FileCommand, ...] = (),
     ) -> RunRecord:
         def prepare(workdir: Path) -> None:
             prepare_workspace(workdir, skill, self.config.neighbours, files, self.config.memory)
 
-        return self._run(prompt, prepare, capture)
+        return self._run(prompt, prepare, capture, graders)
 
     def run_config(
         self,
@@ -227,6 +309,7 @@ class ClaudeRunner:
         without: str | None = None,
         files: Path | None = None,
         capture: tuple[str, ...] = (),
+        graders: tuple[FileCommand, ...] = (),
     ) -> RunRecord:
         """Run with the configuration installed, leaving out the artifact `without` names."""
 
@@ -236,9 +319,15 @@ class ClaudeRunner:
                 shutil.copytree(files, workdir, dirs_exist_ok=True)
             config.install(workdir, without)
 
-        return self._run(prompt, prepare, capture)
+        return self._run(prompt, prepare, capture, graders)
 
-    def _run(self, prompt: str, prepare: Callable[[Path], None], capture: tuple[str, ...]) -> RunRecord:
+    def _run(
+        self,
+        prompt: str,
+        prepare: Callable[[Path], None],
+        capture: tuple[str, ...],
+        graders: tuple[FileCommand, ...] = (),
+    ) -> RunRecord:
         with (
             tempfile.TemporaryDirectory(prefix="agent-config-evals-") as tmp,  # pragma: no mutate (name only)
             tempfile.TemporaryDirectory(
@@ -271,6 +360,10 @@ class ClaudeRunner:
                 record.error = f"exit code {proc.returncode}: {proc.stderr.strip()[:300]}"
             if capture:
                 record.captured_files = capture_files(workdir, capture)
+            if graders and not record.is_error:
+                # Here, inside the `with`: the working directory and the agent's files are gone once it ends.
+                # An errored run is graded as a failure without its checks, so its graders would decide nothing.
+                record.file_command_results = run_file_commands(workdir, graders)
             if log is not None:
                 record.instructions_loaded = read_instructions_log(log, workdir)
             return record

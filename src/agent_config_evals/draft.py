@@ -37,7 +37,8 @@ Proposer = Callable[[str], tuple[str, float]]
 DEFAULT_CASES = 3
 # A file longer than this is cut before the proposer reads it, and the draft says so.
 MAX_ITEM_CHARS = 30_000
-# A rubric needs a judge and a file_regex needs a fixture, so neither can be checked before a case is written.
+# A rubric needs a judge, a file_regex a fixture and a file_command a grader script, so none of them can be
+# checked before a case is written.
 DRAFT_CHECK_TYPES = (
     "contains",
     "not_contains",
