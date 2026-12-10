@@ -18,6 +18,8 @@
   working directory mentions it, `git checkout` otherwise.
 - An agent run whose prompt mentions "crash" ends with an error result, and one that mentions "denied" reports
   a denied tool call.
+- When $FAKE_CLAUDE_STOP_SIGNAL names a signal, such as SIGTERM, an agent run whose prompt mentions "stop-here"
+  sends it to the process that started this one and then waits, as a run still in flight would.
 
 Every call appends its arguments and the skills installed in its working directory, and every file
 there, to $FAKE_CLAUDE_LOG.
@@ -28,8 +30,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 PROPOSED = "Use when the user asks for a demo or mentions zebra codes."
@@ -88,6 +92,10 @@ def main(argv: list[str]) -> int:
             f.write(json.dumps(entry) + "\n")
 
     prompt = argv[argv.index("-p") + 1]
+    stop_signal = os.environ.get("FAKE_CLAUDE_STOP_SIGNAL")
+    if stop_signal and "stop-here" in prompt and "<" not in prompt:
+        os.kill(os.getppid(), signal.Signals[stop_signal])
+        time.sleep(60)
     report_loads(argv, prompt)
     events: list[dict[str, object]] = [{"type": "system", "subtype": "init", "model": "fake-model"}]
     if "<rubric>" in prompt:

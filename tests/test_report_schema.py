@@ -34,7 +34,8 @@ COMPARE_KEYS = (
         "difference.p_value_holm", "difference.paired_cases", "difference.test",
         "difference.value", "n", "pairwise", "pairwise[].case", "pairwise[].cost_usd", "pairwise[].criterion",
         "pairwise[].errors", "pairwise[].losses", "pairwise[].reasons", "pairwise[].ties", "pairwise[].win_rate",
-        "pairwise[].wins", "seed", "skill", "stopped_at_cost_cap", "verdict", "with_skill", "without_skill",
+        "pairwise[].wins", "seed", "skill", "stopped_at_cost_cap", "stopped_by_signal", "verdict", "with_skill",
+        "without_skill",
     }
     | {f"with_skill.{key}" for key in ARM_KEYS}
     | {f"without_skill.{key}" for key in ARM_KEYS}
@@ -45,6 +46,7 @@ TRIGGER_KEYS = {
     "prompts[].fire_rate_ci95.low", "prompts[].fired",
     "prompts[].owner", "prompts[].owner_fired", "prompts[].prompt", "prompts[].runs", "prompts[].should_trigger",
     "prompts[].skills_seen", "prompts[].skills_seen.demo", "recall", "routing", "skill", "stopped_at_cost_cap",
+    "stopped_by_signal",
 }  # fmt: skip
 CALIBRATION_KEYS = {
     "agreement", "confusion", "confusion.both_fail", "confusion.both_pass", "confusion.judge_fail_human_pass",

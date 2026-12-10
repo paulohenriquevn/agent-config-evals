@@ -75,6 +75,7 @@ HELP = {
     "claude --claude-bin": "the claude CLI to run (default: claude)",
     "claude --out": "report directory (default: runs)",
     "cost_cap --max-cost-usd": "stop starting runs once this much is spent; the report covers the cases or prompts that finished",
+    "resume --resume": "continue the run stopped in this run directory: runs already in its runs.jsonl are not run again",
     "memory --memory": "write this file as CLAUDE.md in every agent run, in both arms (repeatable, joined in order)",
     "tool --allow-tools": "unblock and grant tools that are blocked by default",
     "tool --no-sandbox": "let allowed Bash, Write and Edit reach the network and write outside the run's directory",

@@ -11,11 +11,13 @@ All notable changes to this project are documented in this file. The format foll
 - `--config` on a project root reads the skills under `<subdir>/.claude/skills/`. `lint --config` checks them and lists them per subdirectory, `report --config` shows each as `<subdir>:<name>`, and an `obey` case can name one as its artifact. `obey` warns when a sandboxed run would measure a nested skill, which the Claude Code documentation says is not loaded there. (#99)
 - `--max-cost-usd` on `triggers`, `compare`, `obey` and `route` stops starting runs once that much is spent and writes a report of the cases or prompts that had every run. `stopped_at_cost_cap` names what was left out, and the command exits 3 where it would exit 0. (#101)
 - `file_command` checks a file the agent left, such as a rendered video or a PDF, with a grader command the case author writes: it runs on the host in the run's working directory before that directory is deleted, and passes on exit code 0. `run` can name `{path}`, `{workdir}` and `{skill_dir}`; a missing file fails the check, the report keeps the end of the grader's output in `detail`, and `regrade` grades the stored result again (#107).
+- `triggers`, `compare` and `obey` keep each run as it ends. The run directory is created at the start with a `meta.json` of what the run measures, and every finished run and pairwise judgment is appended to `runs.jsonl` there. SIGTERM or SIGINT ends the runs in flight, writes the report for the cases that had every run with `stopped_by_signal` set, and exits 6. `--resume <run dir>` runs only what `runs.jsonl` does not have and writes the report into the same directory; it refuses with exit 2 when the skill, the evals, the model, `-n` or the command changed. (#108)
 - `regrade` reads the reports of `obey`: the stored answers are graded by the suite as it is now, with no agent run, and the adjustment over the artifacts is worked out again. (#98)
 
 ### Changed
 
 - `compare` and `obey` run case by case, both arms of a case before the next case, where they ran one whole arm and then the other. The results are the same; reports gain a `stopped_at_cost_cap` key, null unless a cost cap stopped the run. (#101)
+- `triggers`, `compare` and `obey` create their run directory when they start, not when they write the report. A cost cap too low for one whole case still ends in exit 5 with no report, and now leaves `meta.json` and `runs.jsonl` in that directory. Their reports gain a `stopped_by_signal` key, null unless a signal stopped the run. (#108)
 
 ### Fixed
 

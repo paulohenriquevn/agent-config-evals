@@ -259,6 +259,7 @@ The command's result is stored with the run, so `regrade` can grade it again. A 
 | 4 | `hurts` |
 | 3 | also a run that `--max-cost-usd` stopped before every case ran, whatever the verdict over the cases it has |
 | 5 | every run of an arm errored, for example `claude` could not start: no result at all |
+| 6 | SIGTERM or SIGINT stopped the run; the report covers the cases that had every run, and `--resume` finishes it |
 
 A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `agent-config-evals compare ... || [ $? -eq 3 ]`.
 
@@ -636,6 +637,20 @@ Allowing Bash, Write, Edit or NotebookEdit also confines the run. Bash goes into
 A `file_command` grader is not confined. It runs on your machine with your permissions, outside the Claude Code sandbox, as soon as the agent's run ends. The command comes from the case author, never from the agent, so run cases only from people you trust as you would run their scripts. The file it reads was made by the agent and is untrusted input: write the grader to fail on a file it cannot parse, not to execute or unpack what is inside it.
 
 `--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `--max-cost-usd` caps a whole `triggers`, `compare`, `obey` or `route`: once that much is spent no new run starts, and the report covers the cases or prompts that had every run. The runs go case by case for that, so a stopped comparison never has one arm without the other. `stopped_at_cost_cap` in the report names what was left out and what was paid for runs that are not in the results, the command prints the same and exits 3 where it would exit 0, and a cap too low for one whole case ends in exit 5 with no report. The runs in flight when the cap is reached finish, so with `-j N` the total can pass it by up to N runs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
+
+### Stop and resume a long run
+
+`triggers`, `compare` and `obey` create their run directory under `--out` when they start. `meta.json` there records what the run measures: the sha256 of the skill and of its evals (of the configuration and the suite for `obey`), the model, `-n`, the seed, the split, the neighbours and the tool flags. Each agent run is appended to `runs.jsonl` as soon as it ends, one JSON line with the case or prompt, the arm, the repetition, the run and its check results, rubric verdicts included. Each pairwise judgment is appended once every pair of its case is judged. A line is flushed to disk before the next one is written, also with `-j N`.
+
+SIGTERM or SIGINT (Ctrl-C) stops starting runs and judgments, ends the `claude` processes and graders in flight, and writes the report for the cases or prompts that had every run. Runs that were in flight are not kept: their process was ended, so they say nothing about the skill. `stopped_by_signal` in the report names the signal, what was left out, and the cases left without their pairwise judgment, and the command exits 6. A stop before any case had every run writes no report and exits 6 too.
+
+`--resume <run dir>`, with the same command and arguments, continues that run in its directory:
+
+```sh
+uv run agent-config-evals compare my-skill -n 3 --resume runs/20261209T101500123456Z-compare
+```
+
+It runs only the (case, arm, repetition) triples that are not in `runs.jsonl`, judges only the cases with no pairwise judgment there, and writes the report as if the run had gone in one go; `meta.resumed_runs` says how many runs it reused. A run recorded as an error stays an error and counts against its arm, as it would have. The resume is refused with exit 2 when the skill, the evals, the configuration, the suite, the model, `-n`, the seed, the split, the neighbours, `--memory`, `--no-baseline` or the tool flags differ, or when the directory holds a run of another command. `-j`, `--timeout` and `--max-cost-usd` may change, and the cap counts what the earlier part of the run paid.
 
 ## Tests
 

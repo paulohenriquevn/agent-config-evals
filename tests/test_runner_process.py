@@ -74,7 +74,7 @@ class RunSpy:
 
 def test_the_cli_runs_headless_in_the_workspace(skill: Skill, monkeypatch: pytest.MonkeyPatch) -> None:
     spy = RunSpy(RESULT_LINE + "\n")
-    monkeypatch.setattr(runner_module.subprocess, "run", spy)
+    monkeypatch.setattr(runner_module, "run_tracked", spy)
     ClaudeRunner(RunConfig(timeout_s=12.5))("hi", skill)
     ((cmd, kwargs),) = spy.calls
     assert cmd == build_command("hi", RunConfig())

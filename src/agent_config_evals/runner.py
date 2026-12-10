@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -219,6 +220,52 @@ def capture_files(workdir: Path, paths: tuple[str, ...]) -> dict[str, str | None
     return captured
 
 
+# The agent runs and graders in flight, so a stopped command can end them instead of waiting for them.
+_running: set[subprocess.Popen[Any]] = set()
+# Reentrant: the signal handler that calls stop_running() can interrupt the thread holding it.
+_running_lock = threading.RLock()
+_stopping = threading.Event()
+
+
+def run_tracked(
+    cmd: list[str], *, timeout: float | None, capture_output: bool, **kwargs: Any
+) -> subprocess.CompletedProcess[Any]:
+    """`subprocess.run` with `check=False`, for a process that stop_running() can end while it runs.
+
+    Returns a CompletedProcess and raises TimeoutExpired after killing the process, as subprocess.run does.
+    """
+    kwargs.pop("check", None)  # the exit code is always read by the caller
+    if capture_output:
+        kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with subprocess.Popen(cmd, **kwargs) as proc:
+        with _running_lock:
+            _running.add(proc)
+            if _stopping.is_set():
+                proc.terminate()  # started just as the command was stopped
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+        finally:
+            with _running_lock:
+                _running.discard(proc)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def stop_running() -> None:
+    """End every agent run and grader in flight with SIGTERM, and any that starts until allow_runs()."""
+    with _running_lock:
+        _stopping.set()
+        for proc in list(_running):
+            proc.terminate()
+
+
+def allow_runs() -> None:
+    _stopping.clear()
+
+
 def grader_argv(run: str, target: Path, workdir: Path, skill_dir: Path | None) -> list[str]:
     """The argument list of a file_command: each placeholder replaced by a shell-quoted path, then split.
 
@@ -247,7 +294,7 @@ def _run_file_command(workdir: Path, grader: FileCommand, timeout_s: float) -> d
         detail = f"{grader.path} is not a file inside the working directory; the grader did not run"
         return {**result, "passed": False, "detail": detail}
     try:
-        proc = subprocess.run(
+        proc = run_tracked(
             grader_argv(grader.run, target, root, grader.skill_dir),
             cwd=root,
             stdin=subprocess.DEVNULL,
@@ -341,7 +388,7 @@ class ClaudeRunner:
             log = Path(hooks_tmp) / name if self.config.record_instructions else None
             cmd = build_command(prompt, self.config, log)
             try:
-                proc = subprocess.run(
+                proc = run_tracked(
                     cmd,
                     cwd=workdir,
                     stdin=subprocess.DEVNULL,

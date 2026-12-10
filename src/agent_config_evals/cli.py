@@ -7,10 +7,12 @@ import hashlib
 import json
 import math
 import shutil
+import signal
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,7 @@ from .evals import (
     ObeyReport,
     RegradeError,
     RouteReport,
+    StoppedError,
     TriggerReport,
     case_files_hash,
     case_prompt_hash,
@@ -46,10 +49,11 @@ from .evals import (
 )
 from .lint import DEFAULT_BUDGET_CHARS, DEFAULT_OVERLAP, budget_summary, find_skills, lint
 from .optimize import ClaudeProposer, OptimizeResult, run_optimize, with_description
+from .progress import META_FILE, RUNS_FILE, RUNS_FORMAT, Progress
 from .receipt import DiffError, build_config_meta, build_meta, diff_reports, dir_hash, tree_hash
 from .report import DEFAULT_MIN_RATE, ReportError, collect, failed, summary_lines, to_junit
 from .report_page import to_html
-from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, cli_version
+from .runner import DEFAULT_BLOCKED_TOOLS, ClaudeRunner, RunConfig, allow_runs, cli_version, stop_running
 from .scaffold import ScaffoldError, new_skill
 from .scorecard import (
     Change,
@@ -98,6 +102,8 @@ from .stats import (
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 # compare and regrade: the verdict as an exit code, so CI never reads "inconclusive" as a pass.
 EXIT_INCONCLUSIVE, EXIT_WORSE, EXIT_INFRASTRUCTURE = 3, 4, 5
+# triggers, compare and obey: SIGTERM or SIGINT stopped the run; the finished runs are kept for --resume.
+EXIT_STOPPED = 6
 
 
 def compare_exit_code(report: CompareReport) -> int:
@@ -116,23 +122,32 @@ def obey_exit_code(report: ObeyReport) -> int:
     return next((code for code in (EXIT_INFRASTRUCTURE, EXIT_WORSE, EXIT_INCONCLUSIVE) if code in codes), EXIT_OK)
 
 
-def cut_line(cut: Cut, unit: str) -> str:
-    """What a run stopped by its cost cap left out, for the person who reads only the terminal."""
-    left = f"{len(cut.not_run)} {unit}(s) left out: {', '.join(name[:40] for name in cut.not_run[:5])}"
-    more = f" and {len(cut.not_run) - 5} more" if len(cut.not_run) > 5 else ""
-    paid = (
-        f"; {cut.discarded_runs} run(s) of them finished and are not in the results (${cut.discarded_cost_usd:.4f})"
-        if cut.discarded_runs
-        else ""
-    )
-    return f"stopped at the cost cap of ${cut.max_cost_usd}: {left}{more}{paid}"
+def cut_line(cut: Cut, unit: str, run_dir: Path | None = None) -> str:
+    """What a run stopped by its cost cap or a signal left out, for the person who reads only the terminal."""
+    parts = []
+    if cut.not_run:
+        more = f" and {len(cut.not_run) - 5} more" if len(cut.not_run) > 5 else ""
+        parts.append(f"{len(cut.not_run)} {unit}(s) left out: {', '.join(name[:40] for name in cut.not_run[:5])}{more}")
+    if cut.discarded_runs:
+        parts.append(
+            f"{cut.discarded_runs} run(s) of them finished and are not in the results (${cut.discarded_cost_usd:.4f})"
+        )
+    if cut.not_judged:
+        parts.append(f"{len(cut.not_judged)} case(s) have no pairwise judgment")
+    if cut.signal is None:
+        return f"stopped at the cost cap of ${cut.max_cost_usd}: {'; '.join(parts)}"
+    if run_dir is not None:
+        parts.append(f"resume with --resume {run_dir}")
+    return f"stopped by {cut.signal}: {'; '.join(parts)}"
 
 
-def _cut_exit(cut: Cut | None, unit: str, code: int) -> int:
-    """A run cut short did not measure what was asked: it never exits 0."""
+def _cut_exit(cut: Cut | None, unit: str, code: int, run_dir: Path | None = None) -> int:
+    """A run cut short did not measure what was asked: it never exits 0, and a stopped one exits 6."""
     if cut is None:
         return code
-    print(cut_line(cut, unit), file=sys.stderr)
+    print(cut_line(cut, unit, run_dir), file=sys.stderr)
+    if cut.signal is not None:
+        return EXIT_STOPPED
     return code or EXIT_INCONCLUSIVE
 
 
@@ -140,12 +155,20 @@ def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
-def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
+def _new_run_dir(out_dir: Path, command: str) -> Path:
     # Microseconds keep two reports of one second apart; mkdir raises on a collision, so it is never an overwrite.
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     run_dir = out_dir / f"{stamp}-{command}"
     run_dir.mkdir(parents=True)
-    path = run_dir / f"{report_name or command}.json"
+    return run_dir
+
+
+def _write_report(out_dir: Path, command: str, data: dict[str, Any], report_name: str | None = None) -> Path:
+    return _write_report_in(_new_run_dir(out_dir, command), report_name or command, data)
+
+
+def _write_report_in(run_dir: Path, report_name: str, data: dict[str, Any]) -> Path:
+    path = run_dir / f"{report_name}.json"
     text = json.dumps(
         data,
         indent=2,
@@ -167,16 +190,24 @@ def _test_set_hash(prompts: list[tuple[str, str | None]]) -> str | None:
 
 
 def _record_test_exposure(
-    meta: dict[str, Any], out_dir: Path, reports: tuple[str, ...], skill: str, test_set: str | None
+    meta: dict[str, Any],
+    out_dir: Path,
+    reports: tuple[str, ...],
+    skill: str,
+    test_set: str | None,
+    run_dir: Path | None = None,
 ) -> None:
-    """Count the earlier reports in `out_dir` that already showed results on this test set."""
+    """Count the earlier reports in `out_dir` that already showed results on this test set.
+
+    `run_dir` is this run's own directory: a report a stopped run left there is this run, not an earlier one.
+    """
     meta["test_set_sha256"] = test_set
     meta["test_exposures_before"] = None
     if test_set is None:
         return
     earlier = 0
     # glob on a directory that does not exist yet finds nothing.
-    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json")]
+    paths = [p for name in reports for p in out_dir.glob(f"*/{name}.json") if p.parent != run_dir]
     for path in paths:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
@@ -233,11 +264,124 @@ def _config(args: argparse.Namespace, neighbours: tuple[Skill, ...] = (), memory
     )
 
 
+def _skill_hashes(skill: Skill, memory: str | None) -> dict[str, str | None]:
+    return {
+        "skill_sha256": tree_hash(skill.path, include_evals=False),
+        "evals_sha256": tree_hash(skill.path, include_evals=True),
+        "memory_sha256": None if memory is None else hashlib.sha256(memory.encode()).hexdigest(),
+    }
+
+
 def _judge_runner(args: argparse.Namespace) -> ClaudeRunner:
     """The judge runs with no skills and no tools, so it grades the text in front of it and nothing else."""
     config = _config(args)
     config.no_tools = True
     return ClaudeRunner(config)
+
+
+# What a resumed run must share with the run it continues. -j, --timeout and the cost cap may change.
+_SAME_FILES_TO_RESUME = {
+    "skill_sha256": "the skill",
+    "evals_sha256": "the evals",
+    "baseline_skill_sha256": "the baseline skill",
+    "config_sha256": "the configuration",
+    "suite_sha256": "the suite",
+    "memory_sha256": "the --memory files",
+}
+_SAME_FLAGS_TO_RESUME = {
+    "model": "--model",
+    "n": "-n",
+    "seed": "--seed",
+    "split": "--split",
+    "neighbours": "--neighbour",
+    "no_baseline": "--no-baseline",
+    "allow_tools": "--allow-tools",
+    "no_sandbox": "--no-sandbox",
+}
+
+
+def _run_meta(command: str, args: argparse.Namespace, **hashes: str | None) -> dict[str, Any]:
+    """What meta.json records when a run starts: enough to refuse a resume that would measure something else."""
+    return {
+        "command": command,
+        "runs_format": RUNS_FORMAT,
+        "agent_config_evals_version": __version__,
+        "claude_cli": cli_version(args.claude_bin),
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        **hashes,
+        "model": args.model,
+        "n": args.n,
+        "seed": getattr(args, "seed", None),
+        "split": args.split,
+        "neighbours": sorted(s.name for s in _neighbours(args)),
+        "no_baseline": getattr(args, "no_baseline", False),
+        "allow_tools": sorted(args.allow_tools),
+        "no_sandbox": args.no_sandbox,
+        "jobs": args.jobs,
+        "timeout": args.timeout,
+        "max_budget_usd": args.max_budget_usd,
+        "max_cost_usd": args.max_cost_usd,
+    }
+
+
+def _resume_problem(run_dir: Path, meta: dict[str, Any]) -> str | None:
+    """Why the run in `run_dir` cannot be continued by this one, or None when it can."""
+    path = run_dir / META_FILE
+    if not path.is_file():
+        return f"no {META_FILE} there; it is not a run directory"
+    was = json.loads(path.read_text(encoding="utf-8"))  # pragma: no mutate (UTF-8 hosts)
+    if was.get("command") != meta["command"]:
+        return f"it is a run of {was.get('command')}, not {meta['command']}"
+    if was.get("runs_format") != RUNS_FORMAT:
+        return f"its {RUNS_FILE} has format {was.get('runs_format')}, and this version reads format {RUNS_FORMAT}"
+    for key, what in _SAME_FILES_TO_RESUME.items():
+        if was.get(key) != meta.get(key):
+            return f"{what} changed since the run started ({key})"
+    for key, flag in _SAME_FLAGS_TO_RESUME.items():
+        if was.get(key) != meta.get(key):
+            return f"{flag} was {was.get(key)!r} and is now {meta.get(key)!r}"
+    return None
+
+
+def _open_run(args: argparse.Namespace, meta: dict[str, Any]) -> tuple[Path, Progress] | None:
+    """The run directory and its runs file: a new one under --out, or the one --resume names when it matches."""
+    if args.resume is None:
+        run_dir = _new_run_dir(Path(args.out), meta["command"])
+        text = json.dumps(meta, indent=2, ensure_ascii=False)  # pragma: no mutate (None is just as falsy)
+        (run_dir / META_FILE).write_text(text, encoding="utf-8")  # pragma: no mutate (UTF-8 hosts)
+        return run_dir, Progress(run_dir / RUNS_FILE)
+    run_dir = Path(args.resume)
+    problem = _resume_problem(run_dir, meta)
+    if problem is not None:
+        print(f"error: cannot resume {run_dir}: {problem}", file=sys.stderr)
+        return None
+    return run_dir, Progress(run_dir / RUNS_FILE)
+
+
+@contextmanager
+def _stop_on_signals(progress: Progress) -> Iterator[None]:
+    """SIGTERM and SIGINT stop starting runs and end the ones in flight, so the finished ones get a report."""
+
+    def stop(signum: int, frame: object) -> None:
+        progress.stop(signal.Signals(signum).name)
+        stop_running()
+
+    previous = {signum: signal.signal(signum, stop) for signum in (signal.SIGTERM, signal.SIGINT)}
+    allow_runs()
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        allow_runs()
+
+
+def _stopped_early(exc: StoppedError, run_dir: Path) -> int:
+    print(
+        f"error: {exc}; the finished runs are in {run_dir / RUNS_FILE}, resume with --resume {run_dir}",
+        file=sys.stderr,
+    )
+    return EXIT_STOPPED
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -381,8 +525,19 @@ def cmd_triggers(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     neighbours = _neighbours(args)
     memory = _memory(args)
+    opened = _open_run(args, _run_meta("triggers", args, **_skill_hashes(skill, memory)))
+    if opened is None:
+        return EXIT_USAGE
+    run_dir, progress = opened
+    resumed = progress.recorded_runs
     runner = ClaudeRunner(_config(args, neighbours, memory))
-    report = run_triggers(skill, triggers, runner, args.n, workers=args.jobs, max_cost_usd=args.max_cost_usd)
+    try:
+        with _stop_on_signals(progress):
+            report = run_triggers(
+                skill, triggers, runner, args.n, workers=args.jobs, max_cost_usd=args.max_cost_usd, progress=progress
+            )
+    except StoppedError as exc:
+        return _stopped_early(exc, run_dir)
     print_triggers(report)
     data = report.to_dict()
     data["meta"] = build_meta(
@@ -396,10 +551,11 @@ def cmd_triggers(args: argparse.Namespace) -> int:
     )
     data["meta"]["split"] = args.split
     test_set = _trigger_test_set(triggers)
-    _record_test_exposure(data["meta"], Path(args.out), TRIGGER_TEST_REPORTS, skill.name, test_set)
+    _record_test_exposure(data["meta"], run_dir.parent, TRIGGER_TEST_REPORTS, skill.name, test_set, run_dir)
     data["meta"]["max_cost_usd"] = args.max_cost_usd
-    print(f"report: {_write_report(Path(args.out), 'triggers', data)}")
-    return _cut_exit(report.cut, "prompt", EXIT_OK)
+    data["meta"]["resumed_runs"] = resumed
+    print(f"report: {_write_report_in(run_dir, 'triggers', data)}")
+    return _cut_exit(report.cut, "prompt", EXIT_OK, run_dir)
 
 
 def _num(v: float | None, fmt: str = ".0f") -> str:
@@ -495,21 +651,34 @@ def cmd_compare(args: argparse.Namespace) -> int:
         )
         return EXIT_USAGE
     neighbours = _neighbours(args)
+    hashes = _skill_hashes(skill, memory)
+    if baseline_skill is not None:
+        hashes["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
+    opened = _open_run(args, _run_meta("compare", args, **hashes))
+    if opened is None:
+        return EXIT_USAGE
+    run_dir, progress = opened
+    resumed = progress.recorded_runs
     runner = ClaudeRunner(_config(args, neighbours, memory))
     judge_runner = _judge_runner(args)
-    report = run_compare(
-        skill,
-        cases,
-        runner,
-        ClaudeJudge(judge_runner),
-        args.n,
-        baseline=not args.no_baseline,
-        seed=args.seed,
-        workers=args.jobs,
-        pair_judge=ClaudePairJudge(judge_runner),
-        baseline_skill=baseline_skill,
-        max_cost_usd=args.max_cost_usd,
-    )
+    try:
+        with _stop_on_signals(progress):
+            report = run_compare(
+                skill,
+                cases,
+                runner,
+                ClaudeJudge(judge_runner),
+                args.n,
+                baseline=not args.no_baseline,
+                seed=args.seed,
+                workers=args.jobs,
+                pair_judge=ClaudePairJudge(judge_runner),
+                baseline_skill=baseline_skill,
+                max_cost_usd=args.max_cost_usd,
+                progress=progress,
+            )
+    except StoppedError as exc:
+        return _stopped_early(exc, run_dir)
     if baseline_skill is not None:
         assert report.without_skill is not None, "a baseline version always runs the second arm"
         report.without_skill.name = "baseline"
@@ -527,12 +696,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
     )
     data["meta"]["judge_model"] = args.model
     data["meta"]["split"] = args.split
-    _record_test_exposure(data["meta"], Path(args.out), ("compare",), skill.name, _case_test_set(cases))
+    _record_test_exposure(data["meta"], run_dir.parent, ("compare",), skill.name, _case_test_set(cases), run_dir)
     if baseline_skill is not None:
-        data["meta"]["baseline_skill_sha256"] = tree_hash(baseline_skill.path, include_evals=False)
+        data["meta"]["baseline_skill_sha256"] = hashes["baseline_skill_sha256"]
     data["meta"]["max_cost_usd"] = args.max_cost_usd
-    print(f"report: {_write_report(Path(args.out), 'compare', data)}")
-    return _cut_exit(report.cut, "case", _report_exit(report))
+    data["meta"]["resumed_runs"] = resumed
+    print(f"report: {_write_report_in(run_dir, 'compare', data)}")
+    return _cut_exit(report.cut, "case", _report_exit(report), run_dir)
 
 
 def above_alpha(p_value: float | None) -> str:
@@ -603,19 +773,29 @@ def cmd_obey(args: argparse.Namespace) -> int:
     run_config = _config(args)
     for line in nested_under_sandbox(cases, sandboxed=run_config.sandbox_settings() is not None):
         print(f"warning: {line}", file=sys.stderr)
+    opened = _open_run(args, _run_meta("obey", args, config_sha256=config.sha256(), suite_sha256=dir_hash(suite)))
+    if opened is None:
+        return EXIT_USAGE
+    run_dir, progress = opened
+    resumed = progress.recorded_runs
     judge_runner = _judge_runner(args)
-    report = run_obey(
-        config,
-        cases,
-        ClaudeRunner(run_config),
-        ClaudeJudge(judge_runner),
-        args.n,
-        seed=args.seed,
-        workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
-        pair_judge=ClaudePairJudge(judge_runner),
-        max_cost_usd=args.max_cost_usd,
-        suite_dir=suite.resolve(),
-    )
+    try:
+        with _stop_on_signals(progress):
+            report = run_obey(
+                config,
+                cases,
+                ClaudeRunner(run_config),
+                ClaudeJudge(judge_runner),
+                args.n,
+                seed=args.seed,
+                workers=args.jobs,  # pragma: no mutate (parallelism does not change the results)
+                pair_judge=ClaudePairJudge(judge_runner),
+                max_cost_usd=args.max_cost_usd,
+                suite_dir=suite.resolve(),
+                progress=progress,
+            )
+    except StoppedError as exc:
+        return _stopped_early(exc, run_dir)
     print_obey(report)
     data = report.to_dict()
     data["meta"] = build_config_meta(
@@ -627,9 +807,10 @@ def cmd_obey(args: argparse.Namespace) -> int:
         allow_tools=sorted(args.allow_tools),
         sandbox=run_config.sandbox,
         max_cost_usd=args.max_cost_usd,
+        resumed_runs=resumed,
     )
-    print(f"report: {_write_report(Path(args.out), 'obey', data)}")
-    return _cut_exit(report.cut, "case", obey_exit_code(report))
+    print(f"report: {_write_report_in(run_dir, 'obey', data)}")
+    return _cut_exit(report.cut, "case", obey_exit_code(report), run_dir)
 
 
 # What `draft` assumes when it says what its suite could show: the defaults of `obey` and `power`, and a gain
@@ -1194,6 +1375,9 @@ def build_parser() -> argparse.ArgumentParser:
             help=HELP["split --split"],
         )
 
+    def resume_option(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--resume", metavar="DIR", help=HELP["resume --resume"])
+
     def run_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("skill")
         split_option(p)
@@ -1209,6 +1393,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         tool_options(p)
         cost_cap_option(p)
+        resume_option(p)
 
     p = sub.add_parser("triggers", help=HELP["triggers"])
     run_options(p)
@@ -1255,6 +1440,7 @@ def build_parser() -> argparse.ArgumentParser:
     tool_options(p)
     cost_cap_option(p)
     p.add_argument("--seed", type=int, default=0, help=HELP["obey --seed"])
+    resume_option(p)
     p.set_defaults(func=cmd_obey)
 
     p = sub.add_parser("power", help=HELP["power"])
