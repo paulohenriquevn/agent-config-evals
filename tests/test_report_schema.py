@@ -15,8 +15,9 @@ from .conftest import FakeRunner
 
 RUN_KEYS = {
     "captured_files", "case", "checks", "checks[].detail", "checks[].passed", "checks[].type", "cost_usd",
-    "duration_ms", "error", "final_text", "input_tokens", "is_error", "model", "num_turns", "output_tokens", "passed",
-    "permission_denials", "run_is_error", "skill_fired", "skills_invoked", "tool_calls", "tools_used",
+    "duration_ms", "error", "file_command_results", "final_text", "input_tokens", "is_error", "model", "num_turns",
+    "output_tokens", "passed", "permission_denials", "run_is_error", "skill_fired", "skills_invoked", "tool_calls",
+    "tools_used",
 }  # fmt: skip
 ARM_KEYS = {
     "admitted", "cases", "cases.c", "cases.c.decided", "cases.c.pass_at_1", "cases.c.pass_hat_1", "cases.c.passed",
@@ -33,7 +34,8 @@ COMPARE_KEYS = (
         "difference.p_value_holm", "difference.paired_cases", "difference.test",
         "difference.value", "n", "pairwise", "pairwise[].case", "pairwise[].cost_usd", "pairwise[].criterion",
         "pairwise[].errors", "pairwise[].losses", "pairwise[].reasons", "pairwise[].ties", "pairwise[].win_rate",
-        "pairwise[].wins", "seed", "skill", "stopped_at_cost_cap", "verdict", "with_skill", "without_skill",
+        "pairwise[].wins", "seed", "skill", "stopped_at_cost_cap", "stopped_by_signal", "verdict", "with_skill",
+        "without_skill",
     }
     | {f"with_skill.{key}" for key in ARM_KEYS}
     | {f"without_skill.{key}" for key in ARM_KEYS}
@@ -44,6 +46,7 @@ TRIGGER_KEYS = {
     "prompts[].fire_rate_ci95.low", "prompts[].fired",
     "prompts[].owner", "prompts[].owner_fired", "prompts[].prompt", "prompts[].runs", "prompts[].should_trigger",
     "prompts[].skills_seen", "prompts[].skills_seen.demo", "recall", "routing", "skill", "stopped_at_cost_cap",
+    "stopped_by_signal",
 }  # fmt: skip
 CALIBRATION_KEYS = {
     "agreement", "confusion", "confusion.both_fail", "confusion.both_pass", "confusion.judge_fail_human_pass",

@@ -19,6 +19,8 @@ class RunRecord:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     # Files read from the working directory after the run, by relative path; None for one that is not there.
     captured_files: dict[str, str | None] = field(default_factory=dict)
+    # What each file_command grader said, as {"path", "run", "passed", "detail"}; passed is None if it never started.
+    file_command_results: list[dict[str, Any]] = field(default_factory=list)
     # Memory files and rules that entered the context, as {"path": ..., "reason": ...}, when the run recorded them.
     instructions_loaded: list[dict[str, str]] = field(default_factory=list)
     final_text: str = ""

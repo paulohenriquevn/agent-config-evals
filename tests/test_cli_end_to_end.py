@@ -361,6 +361,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "memory": [],
                 "allow_tools": [],
                 "no_sandbox": False,
+                "resume": None,
             },
         ),
         (
@@ -380,6 +381,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "memory": [],
                 "allow_tools": [],
                 "no_sandbox": False,
+                "resume": None,
                 "no_baseline": False,
                 "baseline": None,
                 "seed": 0,
@@ -401,6 +403,7 @@ def test_validate_lint_and_new_output(work: Path, capsys: pytest.CaptureFixture[
                 "out": "runs",
                 "allow_tools": [],
                 "no_sandbox": False,
+                "resume": None,
                 "seed": 0,
             },
         ),

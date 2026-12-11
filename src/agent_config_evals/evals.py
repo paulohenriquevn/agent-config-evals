@@ -7,16 +7,17 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Generic, TypeVar
 
 from .agent_config import AgentConfig
-from .checks import CaseResult, Judge, JudgeError, PairJudge, evaluate_case
+from .checks import CaseResult, CheckResult, Judge, JudgeError, PairJudge, evaluate_case
+from .progress import Progress, ResumeError, decode_record, encode_record
 from .receipt import dir_hash
 from .runner import ConfigRunner, Runner
-from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths
+from .spec import OutcomeCase, RouteCase, Skill, TriggerCase, capture_paths, file_commands, uses_skill_dir
 from .stats import (
     ALPHA,
     CONFIDENCE,
@@ -52,22 +53,32 @@ class CostCapError(Exception):
     """The cost cap stopped the run before one case or prompt had every run it needs."""
 
 
+class StoppedError(Exception):
+    """A signal stopped the run before one case or prompt had every run it needs."""
+
+
 @dataclass
 class Cut:
-    """What a cost cap kept a run from finishing. The report covers the cases or prompts that had every run."""
+    """What a cost cap or a signal kept a run from finishing. The report covers the cases or prompts that had
+    every run."""
 
-    max_cost_usd: float
+    max_cost_usd: float | None
     not_run: list[str]  # the cases or prompts left out, whether some of their runs finished or none did
     discarded_runs: int = 0  # runs that finished for a case or prompt the cap kept from finishing
     discarded_cost_usd: float = 0.0
+    signal: str | None = None  # set when SIGTERM or SIGINT stopped the run, cap or not
+    not_judged: list[str] = field(default_factory=list)  # cases the stop left without their pairwise judgment
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "max_cost_usd": self.max_cost_usd,
             "not_run": self.not_run,
             "discarded_runs": self.discarded_runs,
             "discarded_cost_usd": self.discarded_cost_usd,
         }
+        if self.signal is not None:
+            data.update(signal=self.signal, not_judged=self.not_judged)
+        return data
 
 
 def _discarded(cut: Cut | None) -> float:
@@ -79,35 +90,104 @@ def _cut_dict(cut: Cut | None) -> dict[str, Any] | None:
     return None if cut is None else cut.to_dict()
 
 
+def _stop_dicts(cut: Cut | None) -> dict[str, dict[str, Any] | None]:
+    """Why the report covers less than was asked: a cost cap or a signal, each under its own key."""
+    by_signal = cut is not None and cut.signal is not None
+    return {
+        "stopped_at_cost_cap": None if by_signal else _cut_dict(cut),
+        "stopped_by_signal": _cut_dict(cut) if by_signal else None,
+    }
+
+
+def _signal_cut(
+    cut: Cut | None, progress: Progress | None, max_cost_usd: float | None, not_judged: list[str]
+) -> Cut | None:
+    """The cut a stop request leaves, also when it came after every run, while the judges were at work."""
+    if progress is None or progress.signal is None:
+        return cut
+    cut = cut or Cut(max_cost_usd, [])
+    cut.signal = progress.signal
+    cut.not_judged = not_judged
+    return cut
+
+
+@dataclass(frozen=True)
+class RunCodec(Generic[T]):
+    """How the runs of a command go into the runs file and come back out of it on a resume."""
+
+    unit_key: str  # what a unit is, as a line of the runs file names it: "case" or "prompt"
+    arms: tuple[str, ...]  # the jobs of a unit are `n` runs of each arm, in this order
+    n: int
+    encode: Callable[[T], dict[str, Any]]
+    decode: Callable[[int, dict[str, Any]], T]  # from the unit's index and the stored result
+
+    def label(self, unit: str, job: int) -> dict[str, Any]:
+        return {self.unit_key: unit, "arm": self.arms[job // self.n], "repetition": job % self.n}
+
+
 def run_units(
     units: Sequence[tuple[str, Sequence[Callable[[], T]]]],
     workers: int,
     max_cost_usd: float | None,
     cost: Callable[[T], float],
+    progress: Progress | None = None,
+    codec: RunCodec[T] | None = None,
 ) -> tuple[list[list[T] | None], Cut | None]:
     """Run the jobs of each named unit, a case or a prompt, and stop starting jobs once `max_cost_usd` is spent.
 
     A unit comes back as None unless every job of it ran: half of a comparison says nothing. The jobs in
     flight when the cap is reached finish, so the total can pass the cap by up to `workers` runs.
+
+    With `progress` and `codec`, each job's result is written to the runs file as it ends, and a job found
+    there is not run again. A stop request starts no new job, and a job in flight when it came is not kept:
+    its process was ended, so its result says nothing about the skill.
     """
     spent = 0.0
     lock = threading.Lock()
     skipped = object()  # pragma: no mutate (a sentinel; no job of a case or prompt returns None)
 
-    def guarded(job: Callable[[], T]) -> Any:
+    def guarded(unit_index: int, name: str, job_index: int, job: Callable[[], T]) -> Any:
         nonlocal spent
         with lock:
+            if progress is not None and progress.stopped:
+                return skipped
             if max_cost_usd is not None and spent >= max_cost_usd:
                 return skipped
         result = job()
+        if progress is not None and progress.stopped:
+            return skipped
+        if progress is not None and codec is not None:
+            progress.record_run(unit_index, job_index, codec.label(name, job_index), codec.encode(result))
         with lock:
             spent += cost(result)
         return result
 
-    flat = run_jobs([partial(guarded, job) for _, jobs in units for job in jobs], workers)
+    flat: list[Any] = []
+    pending: list[tuple[int, Callable[[], Any]]] = []
+    for unit_index, (name, jobs) in enumerate(units):
+        for job_index, job in enumerate(jobs):
+            stored = (
+                None
+                if progress is None or codec is None
+                else progress.recorded_run(unit_index, name, job_index, codec.unit_key)
+            )
+            if stored is None:
+                pending.append((len(flat), partial(guarded, unit_index, name, job_index, job)))
+                flat.append(skipped)
+            else:
+                assert codec is not None, "a stored run is only looked up with a codec"
+                kept = codec.decode(unit_index, stored)
+                spent += cost(kept)  # what the earlier part of the run paid counts toward the cap
+                flat.append(kept)
+    ran = run_jobs([job for _, job in pending], workers)
+    for (position, _), result in zip(
+        pending,
+        ran,
+        strict=True,  # pragma: no mutate (`run_jobs` gives one result per job)
+    ):
+        flat[position] = result
     done: list[list[T] | None] = []
-    cap = max_cost_usd or 0.0  # pragma: no mutate (a cut is only returned with a cap above zero)
-    cut = Cut(cap, [])
+    cut = Cut(max_cost_usd, [], signal=None if progress is None else progress.signal)
     start = 0
     for name, jobs in units:
         ran = [result for result in flat[start : start + len(jobs)] if result is not skipped]
@@ -122,8 +202,40 @@ def run_units(
     if not cut.not_run:
         return done, None
     if all(unit is None for unit in done):
+        if cut.signal is not None:
+            raise StoppedError(f"stopped by {cut.signal} before any case or prompt had all its runs")
         raise CostCapError(f"the cost cap of ${max_cost_usd} was reached before any case or prompt had all its runs")
     return done, cut
+
+
+def _encode_case_result(result: CaseResult) -> dict[str, Any]:
+    return {
+        "run": encode_record(result.run),
+        "checks": [
+            {"type": c.check.type, "passed": c.passed, "detail": c.detail, "cost_usd": c.cost_usd}
+            for c in result.checks
+        ],
+    }
+
+
+def _decode_case_result(case: OutcomeCase, data: dict[str, Any]) -> CaseResult:
+    """A stored run with its check results. An errored run was stored with no checks; any other has them all."""
+    stored = data["checks"]
+    if stored and [c["type"] for c in stored] != [check.type for check in case.checks]:
+        raise ResumeError(f"case {case.name}: the stored runs were graded by other checks")
+    checks = [
+        CheckResult(check, c["passed"], c["detail"], c["cost_usd"])
+        for check, c in zip(
+            case.checks[: len(stored)],
+            stored,
+            strict=True,  # pragma: no mutate (the lengths were compared above)
+        )
+    ]
+    return CaseResult(case.name, decode_record(data["run"]), checks)
+
+
+def _case_codec(cases: list[OutcomeCase], arms: tuple[str, ...], n: int) -> RunCodec[CaseResult]:
+    return RunCodec("case", arms, n, _encode_case_result, lambda index, data: _decode_case_result(cases[index], data))
 
 
 def _interval_dict(successes: int, total: int) -> dict[str, float] | None:
@@ -210,7 +322,7 @@ class TriggerReport:
             "routing": None if not total else {"owner_won": won, "runs": total, "rate": rate(won, total)},
             "errors": self.errors,
             "cost_usd": self.cost_usd,
-            "stopped_at_cost_cap": _cut_dict(self.cut),
+            **_stop_dicts(self.cut),
             "prompts": [r.to_dict() for r in self.results],
         }
 
@@ -222,9 +334,11 @@ def run_triggers(
     n: int,
     workers: int = 1,  # pragma: no mutate
     max_cost_usd: float | None = None,
+    progress: Progress | None = None,
 ) -> TriggerReport:
     units = [(case.prompt, [lambda case=case: runner(case.prompt, skill) for _ in range(n)]) for case in cases]
-    ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd)
+    codec = RunCodec("prompt", ("with_skill",), n, encode_record, lambda index, data: decode_record(data))
+    ran, cut = run_units(units, workers, max_cost_usd, lambda record: record.cost_usd, progress, codec)
     results = []
     for case, records_of_case in zip(
         cases,
@@ -339,6 +453,7 @@ class ArmResults:
                     "tools_used": r.run.tools_used,
                     "tool_calls": r.run.tool_calls,
                     "captured_files": r.run.captured_files,
+                    "file_command_results": r.run.file_command_results,
                     "model": r.run.model,
                     "cost_usd": r.run.cost_usd,
                     "num_turns": r.run.num_turns,
@@ -517,7 +632,7 @@ class CompareReport:
             "verdict": self.verdict,
             "pairwise": [p.to_dict() for p in self.pairwise],
             "cost_usd": self.cost_usd,
-            "stopped_at_cost_cap": _cut_dict(self.cut),
+            **_stop_dicts(self.cut),
             "cases": self.case_fingerprints,
         }
 
@@ -588,9 +703,15 @@ def _pairwise(
     return result
 
 
-def run_case(runner: Runner, case: OutcomeCase, skill: Skill | None) -> RunRecord:
-    """One agent run of a case. The runner is asked to read files back only when a check needs them."""
+def run_case(runner: Runner, case: OutcomeCase, skill: Skill | None, skill_dir: Path | None = None) -> RunRecord:
+    """One agent run of a case. The runner is asked to read files back or run graders only when a check needs it.
+
+    `skill_dir` is what a grader sees as {skill_dir}: the skill under test, whichever arm this run is.
+    """
     capture = capture_paths(case)
+    graders = file_commands(case, skill_dir)
+    if graders:
+        return runner(case.prompt, skill, case.files, capture, graders=graders)
     if capture:
         return runner(case.prompt, skill, case.files, capture)
     return runner(case.prompt, skill, case.files)
@@ -608,6 +729,7 @@ def run_compare(
     pair_judge: PairJudge | None = None,
     baseline_skill: Skill | None = None,
     max_cost_usd: float | None = None,
+    progress: Progress | None = None,
 ) -> CompareReport:
     """Run every case with the skill and, as the baseline, without it or with `baseline_skill`."""
     if baseline_skill is not None and baseline_skill.name != skill.name:
@@ -618,14 +740,17 @@ def run_compare(
         (
             case.name,
             [
-                lambda case=case, arm_skill=arm_skill: evaluate_case(case, run_case(runner, case, arm_skill), judge)
+                lambda case=case, arm_skill=arm_skill: evaluate_case(
+                    case, run_case(runner, case, arm_skill, skill.path), judge
+                )
                 for _, arm_skill in arms
                 for _ in range(n)
             ],
         )
         for case in cases
     ]
-    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
+    codec = _case_codec(cases, tuple(name for name, _ in arms), n)
+    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd, progress, codec)
     finished = [
         (case, outcomes)
         for case, outcomes in zip(
@@ -641,18 +766,46 @@ def run_compare(
     }
     report = CompareReport(skill.name, results["with_skill"], results.get("without_skill"), seed, n, cut=cut)
     report.case_fingerprints = {case.name: case_fingerprint(case) for case, _ in finished}
-    _add_pairwise(report, [case for case, _ in finished], pair_judge, workers)
+    not_judged = _add_pairwise(report, [case for case, _ in finished], pair_judge, workers, progress)
+    report.cut = _signal_cut(cut, progress, max_cost_usd, not_judged)
     return report
 
 
-def _add_pairwise(report: CompareReport, cases: list[OutcomeCase], pair_judge: PairJudge | None, workers: int) -> None:
+def _add_pairwise(
+    report: CompareReport,
+    cases: list[OutcomeCase],
+    pair_judge: PairJudge | None,
+    workers: int,
+    progress: Progress | None = None,
+) -> list[str]:
+    """Judge each case with a preference, one case at a time, and return the cases a stop left unjudged.
+
+    With `progress`, a case's judgment goes to the runs file once all its pairs are judged, and a case found
+    there is not judged again.
+    """
+    not_judged: list[str] = []
     if pair_judge is None or report.without_skill is None:
-        return
+        return not_judged
     for case in cases:
-        if case.preference:
-            with_runs = [r for r in report.with_skill.results if r.case == case.name]
-            without_runs = [r for r in report.without_skill.results if r.case == case.name]
-            report.pairwise.append(_pairwise(case, with_runs, without_runs, pair_judge, workers))
+        if not case.preference:
+            continue
+        stored = None if progress is None else progress.recorded_judgement(case.name)
+        if stored is not None:
+            report.pairwise.append(PairwiseResult(**stored))
+            continue
+        if progress is not None and progress.stopped:
+            not_judged.append(case.name)
+            continue
+        with_runs = [r for r in report.with_skill.results if r.case == case.name]
+        without_runs = [r for r in report.without_skill.results if r.case == case.name]
+        judged = _pairwise(case, with_runs, without_runs, pair_judge, workers)
+        if progress is not None:
+            if progress.stopped:
+                not_judged.append(case.name)  # its judges were ended halfway, so their verdicts say nothing
+                continue
+            progress.record_judgement(case.name, asdict(judged))
+        report.pairwise.append(judged)
+    return not_judged
 
 
 # --- route ------------------------------------------------------------------------------------
@@ -828,7 +981,7 @@ class ObeyReport:
             "n": self.n,
             "verdict": self.verdict,
             "cost_usd": self.cost_usd,
-            "stopped_at_cost_cap": _cut_dict(self.cut),
+            **_stop_dicts(self.cut),
             "artifacts": [_artifact_dict(artifact) for artifact in self.artifacts],
         }
 
@@ -864,28 +1017,31 @@ def run_obey(
     workers: int = 1,  # pragma: no mutate (parallelism does not change the results)
     pair_judge: PairJudge | None = None,
     max_cost_usd: float | None = None,
+    suite_dir: Path | None = None,
+    progress: Progress | None = None,
 ) -> ObeyReport:
     """Run every case with the whole configuration and with the configuration minus the case's artifact.
 
     The first arm says how often the artifact is followed. The difference between the arms says whether
-    the behaviour depends on the artifact, or the agent does it anyway.
+    the behaviour depends on the artifact, or the agent does it anyway. A file_command grader sees `suite_dir`,
+    the suite the cases came from, as {skill_dir}.
     """
     for case in cases:
         if case.artifact is None:
             raise ValueError(f"case {case.name}: no artifact")
         if not config.has(case.artifact):
             raise ValueError(f"case {case.name}: artifact {case.artifact} is not in the configuration")
+        if suite_dir is None and any(c.type == "file_command" and uses_skill_dir(c.value) for c in case.checks):
+            raise ValueError(
+                f"case {case.name}: a file_command check uses {{skill_dir}}, and no suite directory was given"
+            )
     # Case by case, so that a run stopped by the cost cap leaves whole cases and not one arm without the other.
     units = [
         (
             case.name,
             [
                 lambda case=case, ablated=ablated: evaluate_case(
-                    case,
-                    runner.run_config(
-                        case.prompt, config, case.artifact if ablated else None, case.files, capture_paths(case)
-                    ),
-                    judge,
+                    case, _run_config_case(runner, config, case, ablated, suite_dir), judge
                 )
                 for ablated in (False, True)
                 for _ in range(n)
@@ -893,7 +1049,8 @@ def run_obey(
         )
         for case in cases
     ]
-    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd)
+    codec = _case_codec(cases, ("with_artifact", "without_artifact"), n)
+    ran, cut = run_units(units, workers, max_cost_usd, lambda result: result.cost_usd, progress, codec)
     finished = {
         case.name: outcomes
         for case, outcomes in zip(
@@ -904,6 +1061,7 @@ def run_obey(
         if outcomes is not None
     }
     report = ObeyReport(str(config.root), [], seed, n, cut=cut)
+    not_judged: list[str] = []
     for artifact in dict.fromkeys(case.artifact for case in cases if case.artifact is not None):
         tested = [case for case in cases if case.artifact == artifact and case.name in finished]
         if not tested:
@@ -916,10 +1074,21 @@ def run_obey(
             n,
         )
         compared.case_fingerprints = {case.name: case_fingerprint(case) for case in tested}
-        _add_pairwise(compared, tested, pair_judge, workers)
+        not_judged += _add_pairwise(compared, tested, pair_judge, workers, progress)
         report.artifacts.append(compared)
+    report.cut = _signal_cut(cut, progress, max_cost_usd, not_judged)
     _judge_together(report)
     return report
+
+
+def _run_config_case(
+    runner: ConfigRunner, config: AgentConfig, case: OutcomeCase, ablated: bool, suite_dir: Path | None
+) -> RunRecord:
+    without = case.artifact if ablated else None
+    graders = file_commands(case, suite_dir)
+    if graders:
+        return runner.run_config(case.prompt, config, without, case.files, capture_paths(case), graders=graders)
+    return runner.run_config(case.prompt, config, without, case.files, capture_paths(case))
 
 
 def _judge_together(report: ObeyReport) -> None:
@@ -958,6 +1127,7 @@ def _stored_run(run: dict[str, Any]) -> RunRecord:
         tools_used=list(run.get("tools_used") or []),
         tool_calls=list(run.get("tool_calls") or []),
         captured_files=dict(run.get("captured_files") or {}),
+        file_command_results=list(run.get("file_command_results") or []),
         model=run.get("model") or "",
         num_turns=run.get("num_turns") or 0,
         input_tokens=run.get("input_tokens") or 0,
@@ -1007,6 +1177,7 @@ def check_regradable(
             f"{', '.join(unrecorded)}: the report stored no tool calls or files (written before version 0.9.0), "
             f"so checks on commands, tools and files cannot grade it; run {command} again"
         )
+    _check_graders_stored(arms, names, current, command)
     stored = source.get("cases")
     if stored is None:
         if not trust_same_evals:
@@ -1026,6 +1197,23 @@ def check_regradable(
         raise RegradeError(
             f"the agent saw a different prompt or files for: {', '.join(changed)}; run {command} again for these cases"
         )
+
+
+def _check_graders_stored(arms: list[Any], names: list[str], current: dict[str, OutcomeCase], command: str) -> None:
+    """A grader ran on the agent's files while they existed. A stored run without its result cannot be graded."""
+    for name in names:
+        graders = [c for c in current[name].checks if c.type == "file_command"]
+        runs = [run for arm in arms if arm for run in arm["runs"] if run["case"] == name]
+        for check in graders:
+            for run in runs:
+                if _stored_run(run).is_error:
+                    continue  # an errored run is a failure whatever its checks say
+                ran = {(r.get("path"), r.get("run")) for r in run.get("file_command_results") or []}
+                if (check.path, check.value) not in ran:
+                    raise RegradeError(
+                        f"{name}: the report stored no result for the file_command {check.value!r} on {check.path}; "
+                        f"a grader runs only while the run's working directory exists, so run {command} again"
+                    )
 
 
 def run_regrade(

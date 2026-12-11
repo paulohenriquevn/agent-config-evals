@@ -207,8 +207,8 @@ def first_unit_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     With several workers the runs in flight finish, so a later unit can be whole when an earlier one is not.
     """
 
-    def stopped(units: Any, workers: int, max_cost_usd: float | None, cost: Any) -> Any:
-        done, _ = run_units(units, workers, None, cost)
+    def stopped(units: Any, workers: int, max_cost_usd: float | None, cost: Any, *kept: Any) -> Any:
+        done, _ = run_units(units, workers, None, cost, *kept)
         return [None, *done[1:]], Cut(max_cost_usd or 0.0, [units[0][0]])
 
     monkeypatch.setattr("agent_config_evals.evals.run_units", stopped)
@@ -356,7 +356,10 @@ def test_a_cap_under_the_cost_of_one_case_ends_with_no_report(work: Path, capsys
         5,
         "error: the cost cap of $0.02 was reached before any case or prompt had all its runs; raise --max-cost-usd\n",
     )
-    assert not list((work / "runs").glob("*"))
+    # The run directory exists from the start and keeps the runs that were paid for, with no report (#108).
+    (run_dir,) = (work / "runs").iterdir()
+    assert sorted(path.name for path in run_dir.iterdir()) == ["meta.json", "runs.jsonl"]
+    assert len((run_dir / "runs.jsonl").read_text().splitlines()) == 2
 
 
 def test_a_run_under_its_cap_is_the_run_without_one(work: Path, capsys: pytest.CaptureFixture[str]) -> None:

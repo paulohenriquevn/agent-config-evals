@@ -225,6 +225,27 @@ checks:
 
 The report stores the input of every tool call and the files the checks read, so `regrade` can grade a stored run with a check written later. `known_good` and `known_bad` are answers, so `validate` grades them with the checks on the answer only.
 
+#### file_command
+
+`file_regex` reads text. A rendered video, a PDF or an image needs a program to judge it. `file_command` runs one on a file the agent left, in the run's working directory, before that directory is deleted. The check passes when the command exits with 0:
+
+```yaml
+checks:
+  - file_command:
+      path: out/demo.mp4
+      run: "python3 {skill_dir}/scripts/validate_demo.py {path} --channel feed"
+```
+
+`path` follows the rule of `file_exists`: relative, inside the working directory. `run` may name three placeholders, and `validate` rejects any other:
+
+- `{path}` is the absolute path of the file in the working directory;
+- `{workdir}` is the run's working directory, which is also where the command runs;
+- `{skill_dir}` is the directory the cases came from on your machine: the skill under test for `compare`, in both arms and with `--baseline` too, and the suite directory for `obey`. It is never the copy installed in the run.
+
+Each value is shell-quoted and the command is split into arguments and run with no shell, so a path with spaces stays one argument. Do not put quotes around a placeholder, and write a literal brace as `{{` or `}}`. A file that is missing, a directory, or a link out of the working directory fails the check without running the command. A command that exits with any other code, or runs for more than 10 minutes, fails it too. The report keeps the last 500 characters of the command's output in the check's `detail`. A command that cannot start, such as a script that is not there, leaves the check undecided, and the run counts as an error. No command runs after a run that errored, since that run already counts as a failure.
+
+The command's result is stored with the run, so `regrade` can grade it again. A `file_command` that is new or changed since the report has no stored result, and `regrade` refuses it, because the file is gone.
+
 ### Exit codes
 
 `compare` and `regrade` exit with the verdict, so a CI job can gate on it without reading the report:
@@ -238,6 +259,7 @@ The report stores the input of every tool call and the files the checks read, so
 | 4 | `hurts` |
 | 3 | also a run that `--max-cost-usd` stopped before every case ran, whatever the verdict over the cases it has |
 | 5 | every run of an arm errored, for example `claude` could not start: no result at all |
+| 6 | SIGTERM or SIGINT stopped the run; the report covers the cases that had every run, and `--resume` finishes it |
 
 A job that accepts an edit as long as it does not hurt can allow 3 explicitly: `agent-config-evals compare ... || [ $? -eq 3 ]`.
 
@@ -408,7 +430,7 @@ drafted  .claude/agents/zebra-reporter.md: 2 case(s), 4 routing prompt(s)
 
 That is the output of one run on 2026-12-06 with Claude Haiku. Another run writes other cases.
 
-It makes one model call per item. For a subagent it also writes prompts for `route`: some that should reach it and some that should not. Nothing the model writes is kept without the validation a hand-written case goes through. Each case needs a known good answer that passes its checks and a known bad one that fails them, and a case that does not is rejected with the reason, as the first one above was. A draft uses neither `rubric` nor `file_regex` checks, because the first needs a judge and the second a fixture.
+It makes one model call per item. For a subagent it also writes prompts for `route`: some that should reach it and some that should not. Nothing the model writes is kept without the validation a hand-written case goes through. Each case needs a known good answer that passes its checks and a known bad one that fails them, and a case that does not is rejected with the reason, as the first one above was. A draft uses no `rubric`, `file_regex` or `file_command` checks, because the first needs a judge, the second a fixture and the third a grader script.
 
 The output ends with what `obey` could show with the `dev` cases the suite has, the ones it runs by default, in the words of `power`. Three cases per item keep a first draft cheap and are rarely enough for a verdict, so read that part before you pay for a run, and raise `--cases` for the files you care about.
 
@@ -612,7 +634,23 @@ Every run uses your Claude Code login and spends your usage or credit. Bash, Wri
 
 Allowing Bash, Write, Edit or NotebookEdit also confines the run. Bash goes into the Claude Code sandbox: on 2026-12-05 with Claude Code 2.1.325 on Linux, a `touch` in the home directory failed with `Read-only file system` and a `curl` to `example.com` was denied, while a write inside the run's directory worked. The file tools refuse to write outside that directory. The run also sets `sandbox.failIfUnavailable` and turns `sandbox.allowUnsandboxedCommands` off, which the Claude Code documentation describes as refusing to start without a sandbox and refusing to retry a command outside it; we have not tested a machine without one. `--no-sandbox` turns all of this off for a skill whose commands need the network; reads outside the directory are not blocked either way. The skill's `evals/` directory is not copied into the run, so the agent cannot read the expected answers.
 
+A `file_command` grader is not confined. It runs on your machine with your permissions, outside the Claude Code sandbox, as soon as the agent's run ends. The command comes from the case author, never from the agent, so run cases only from people you trust as you would run their scripts. The file it reads was made by the agent and is untrusted input: write the grader to fail on a file it cannot parse, not to execute or unpack what is inside it.
+
 `--max-budget-usd` caps each `claude` run and `--timeout` stops a run that hangs. `--max-cost-usd` caps a whole `triggers`, `compare`, `obey` or `route`: once that much is spent no new run starts, and the report covers the cases or prompts that had every run. The runs go case by case for that, so a stopped comparison never has one arm without the other. `stopped_at_cost_cap` in the report names what was left out and what was paid for runs that are not in the results, the command prints the same and exits 3 where it would exit 0, and a cap too low for one whole case ends in exit 5 with no report. The runs in flight when the cap is reached finish, so with `-j N` the total can pass it by up to N runs. `-j N` runs N at a time; reports come out in the same order as with `-j 1`. Reports include the total cost, judge calls included.
+
+### Stop and resume a long run
+
+`triggers`, `compare` and `obey` create their run directory under `--out` when they start. `meta.json` there records what the run measures: the sha256 of the skill and of its evals (of the configuration and the suite for `obey`), the model, `-n`, the seed, the split, the neighbours and the tool flags. Each agent run is appended to `runs.jsonl` as soon as it ends, one JSON line with the case or prompt, the arm, the repetition, the run and its check results, rubric verdicts included. Each pairwise judgment is appended once every pair of its case is judged. A line is flushed to disk before the next one is written, also with `-j N`.
+
+SIGTERM or SIGINT (Ctrl-C) stops starting runs and judgments, ends the `claude` processes and graders in flight, and writes the report for the cases or prompts that had every run. Runs that were in flight are not kept: their process was ended, so they say nothing about the skill. `stopped_by_signal` in the report names the signal, what was left out, and the cases left without their pairwise judgment, and the command exits 6. A stop before any case had every run writes no report and exits 6 too.
+
+`--resume <run dir>`, with the same command and arguments, continues that run in its directory:
+
+```sh
+uv run agent-config-evals compare my-skill -n 3 --resume runs/20261209T101500123456Z-compare
+```
+
+It runs only the (case, arm, repetition) triples that are not in `runs.jsonl`, judges only the cases with no pairwise judgment there, and writes the report as if the run had gone in one go; `meta.resumed_runs` says how many runs it reused. A run recorded as an error stays an error and counts against its arm, as it would have. The resume is refused with exit 2 when the skill, the evals, the configuration, the suite, the model, `-n`, the seed, the split, the neighbours, `--memory`, `--no-baseline` or the tool flags differ, or when the directory holds a run of another command. `-j`, `--timeout` and `--max-cost-usd` may change, and the cap counts what the earlier part of the run paid.
 
 ## Tests
 

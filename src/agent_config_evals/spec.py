@@ -12,6 +12,8 @@ A skill directory looks like this:
 from __future__ import annotations
 
 import re
+import shlex
+import string
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -25,7 +27,7 @@ DETERMINISTIC_CHECK_TYPES = ("contains", "not_contains", "regex", "not_regex")
 # Checks on what the run did: its Bash commands and the tools it called.
 TRAJECTORY_CHECK_TYPES = ("command", "not_command", "tool", "not_tool")
 # Checks on the files the run left in its working directory.
-WORKSPACE_CHECK_TYPES = ("file_exists", "file_regex")
+WORKSPACE_CHECK_TYPES = ("file_exists", "file_regex", "file_command")
 RUN_CHECK_TYPES = TRAJECTORY_CHECK_TYPES + WORKSPACE_CHECK_TYPES
 CHECK_TYPES = (*DETERMINISTIC_CHECK_TYPES, "rubric", *RUN_CHECK_TYPES)
 # Check types whose value is a regular expression.
@@ -38,6 +40,9 @@ CONFIG_FIXTURE_NAMES = (".claude", "AGENTS.md", "CLAUDE.md")
 # dev is what you iterate on; test is held back to check that a change generalizes.
 SPLITS = ("dev", "test")
 DEFAULT_SPLIT = "dev"
+# What the `run` of a file_command may name: the file, the run's working directory, and the directory the cases
+# were loaded from (the skill under test, or the suite of `obey`).
+FILE_COMMAND_PLACEHOLDERS = ("path", "workdir", "skill_dir")
 
 
 def normalized_prompt(prompt: str) -> str:
@@ -79,6 +84,7 @@ class Check:
     type: str
     value: str
     path: str | None = None  # the file a workspace check reads, relative to the run's working directory
+    # For file_command, `value` is the grader command, with the placeholders of FILE_COMMAND_PLACEHOLDERS.
 
     @property
     def is_deterministic(self) -> bool:
@@ -115,6 +121,18 @@ class OutcomeCase:
     known_bad: tuple[str, ...] = ()  # wrong answers: each must fail a check
     split: str = DEFAULT_SPLIT
     artifact: str | None = None  # in a configuration suite: the file under test, as the agent sees its path
+
+
+@dataclass(frozen=True)
+class FileCommand:
+    """A grader the runner starts on a file the agent left, while the run's working directory still exists.
+
+    `skill_dir` is the directory on the host the cases came from, the same in both arms; None where there is none.
+    """
+
+    path: str
+    run: str
+    skill_dir: Path | None = None
 
 
 def is_valid_skill_name(name: str) -> bool:
@@ -401,6 +419,8 @@ def _non_empty_string(value: Any) -> bool:
 def _parse_check(kind: str, value: Any) -> Check:
     if kind == "file_regex":
         return Check(kind, value["regex"], path=value["path"])
+    if kind == "file_command":
+        return Check(kind, value["run"], path=value["path"])
     return Check(kind, value, path=value if kind == "file_exists" else None)
 
 
@@ -409,8 +429,33 @@ def _parse_checks(items: list[dict[str, Any]]) -> list[Check]:
 
 
 def capture_paths(case: OutcomeCase) -> tuple[str, ...]:
-    """The files the case's checks read from the working directory, each once, in the order of the checks."""
-    return tuple(dict.fromkeys(check.path for check in case.checks if check.path is not None))
+    """The files the case's checks read as text, each once, in the order of the checks.
+
+    A file_command file is left out: a grader reads it in place, and it may well not be text.
+    """
+    return tuple(
+        dict.fromkeys(check.path for check in case.checks if check.path is not None and check.type != "file_command")
+    )
+
+
+def file_commands(case: OutcomeCase, skill_dir: Path | None) -> tuple[FileCommand, ...]:
+    """The graders the case's file_command checks start, each once, in the order of the checks.
+
+    `skill_dir` is made absolute: the grader runs in the run's working directory, where a relative one points nowhere.
+    """
+    absolute = skill_dir.resolve() if skill_dir is not None else None
+    return tuple(
+        dict.fromkeys(
+            FileCommand(check.path, check.value, absolute)
+            for check in case.checks
+            if check.type == "file_command" and check.path is not None
+        )
+    )
+
+
+def uses_skill_dir(run: str) -> bool:
+    """Whether a valid file_command names {skill_dir}."""
+    return any(field == "skill_dir" for _, field, _, _ in string.Formatter().parse(run))
 
 
 def _is_inside_workdir(path: str) -> bool:
@@ -482,7 +527,36 @@ def _validate_check(path: Path, index: int, check: Any) -> list[ValidationIssue]
             for key, as_kind in (("path", "file_exists"), ("regex", "regex"))
             for issue in _validate_check_value(path, f"{where}.{kind}.{key}", as_kind, value.get(key))
         ]
+    if kind == "file_command":
+        if not isinstance(value, dict) or not set(value) <= {"path", "run"}:
+            return [ValidationIssue(str(path), f"{where}.{kind}", "must be a mapping with path and run")]
+        return [
+            issue
+            for key, as_kind in (("path", "file_exists"), ("run", "file_command"))
+            for issue in _validate_check_value(path, f"{where}.{kind}.{key}", as_kind, value.get(key))
+        ]
     return _validate_check_value(path, f"{where}.{kind}", kind, value)
+
+
+def file_command_problem(run: str) -> str | None:
+    """Why a file_command's `run` cannot be started, or None when it can."""
+    allowed = ", ".join(f"{{{name}}}" for name in FILE_COMMAND_PLACEHOLDERS[:-1])
+    allowed += f" or {{{FILE_COMMAND_PLACEHOLDERS[-1]}}}"
+    try:
+        fields = list(string.Formatter().parse(run))
+    except ValueError as exc:
+        return f"cannot be read as a command: {exc}; write a literal brace as {{{{ or }}}}"
+    for _, field_name, spec, conversion in fields:
+        if field_name is None:
+            continue
+        if field_name not in FILE_COMMAND_PLACEHOLDERS or spec or conversion:
+            written = field_name + (f"!{conversion}" if conversion else "") + (f":{spec}" if spec else "")
+            return f"unknown placeholder {{{written}}}; use {allowed}"
+    try:
+        argv = shlex.split(run)
+    except ValueError as exc:
+        return f"cannot be read as a command: {exc}"
+    return None if argv else "cannot be read as a command: it is empty"
 
 
 def _validate_check_value(path: Path, where: str, kind: str, value: Any) -> list[ValidationIssue]:
@@ -495,6 +569,10 @@ def _validate_check_value(path: Path, where: str, kind: str, value: Any) -> list
             return [ValidationIssue(str(path), where, f"invalid regex: {exc}")]
     if kind == "file_exists" and not _is_inside_workdir(value):
         return [ValidationIssue(str(path), where, "must be a relative path inside the working directory")]
+    if kind == "file_command":
+        problem = file_command_problem(value)
+        if problem:
+            return [ValidationIssue(str(path), where, problem)]
     return []
 
 
